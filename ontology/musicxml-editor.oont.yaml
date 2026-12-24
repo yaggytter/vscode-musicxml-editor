@@ -99,6 +99,8 @@ objectTypes:
       displayState: { type: string, enum: [current, updating, stale], description: 表示がソースに追いついているか。stale は、ソースを読めないため直前の楽譜を残している状態。 }
       pitchView: { type: string, enum: [written, sounding], description: 記譜音か実音か。 }
       zoomPercent: { type: integer, unit: '%' }
+      entryNoteValue: { type: string, enum: [whole, half, quarter, eighth, 16th, 32nd, 64th], description: 次に入力する音符の長さ。まだ選んでいないときは、入力先の休符の長さを使う。 }
+      entryDots: { type: integer, description: 次に入力する音符の付点の数。 }
 
 linkTypes:
   scorePart:
@@ -131,12 +133,17 @@ linkTypes:
     requirements: [REQ-010]
     from: { objectType: ScorePreview, name: selectedNote, cardinality: one }
     to: { objectType: Note, name: selectedIn, cardinality: many }
+  previewEntryInstrument:
+    description: 次に入力する打楽器。打楽器のパートを選んでいるときだけ持つ。
+    requirements: [REQ-021, REQ-023]
+    from: { objectType: ScorePreview, name: entryInstrument, cardinality: one }
+    to: { objectType: PercussionInstrument, name: entryIn, cardinality: many }
 
 actionTypes:
   openPreview:
     displayName: プレビューを開く
-    description: 楽譜を五線譜で表示する。全パートを、打楽器の記譜も含めてファイルの指定どおりに描く。最初は記譜音で表示する。その楽譜のプレビューがすでにあれば、新しく作らずに前面に出す。ネットワークには接続しない。
-    requirements: [REQ-001, REQ-002, REQ-003, REQ-004, NFR-003]
+    description: 楽譜を五線譜で表示する。全パートを、打楽器の記譜も含めてファイルの指定どおりに描く。最初は記譜音で表示する。プレビューにキーボードの操作先があるときも、VS Code の「元に戻す」「やり直し」「保存」がその楽譜に効く。その楽譜のプレビューがすでにあれば、新しく作らずに前面に出す。ネットワークには接続しない。
+    requirements: [REQ-001, REQ-002, REQ-003, REQ-004, NFR-002, NFR-003]
     parameters:
       score: { type: objectRef, objectType: Score, required: true }
       previewId: { type: string, required: true }
@@ -184,19 +191,23 @@ actionTypes:
 
   selectNote:
     displayName: 音符を選ぶ
-    description: 楽譜の音符か休符を、クリックかキーボードで選ぶ。和音は構成音を1つずつ選ぶ。前の選択は置き換わる。
+    description: 楽譜の音符か休符を、クリックかキーボードで選ぶ。和音は構成音を1つずつ選ぶ。前の選択は置き換わる。キーボードでは、前後の音符、前後の小節、同じ位置で上下にある音(和音の構成音、ほかの声部、段、パート)へ動ける。
     requirements: [REQ-010, REQ-011]
     parameters:
       preview: { type: objectRef, objectType: ScorePreview, required: true }
       note: { type: objectRef, objectType: Note, required: true }
     rules:
       - { op: createLink, linkType: previewSelection, from: preview, to: note }
+    validations:
+      - description: 表示されている音符が、いまのソースの同じ音符を指していること。表示したあとに、その小節が変わっていれば選べない。
+        requirements: [REQ-011]
+        expr: "isDrawnFromCurrentSource(preview, note)"
     sideEffects:
       - ソースの該当箇所が示される。キーボードの操作先は楽譜のまま変わらない。
 
   followSourceCursor:
     displayName: ソースのカーソルに合わせて選ぶ
-    description: ソースのカーソル位置にある音符を、楽譜で選ぶ。カーソルが音符の外にあるときは、選択を変えない。
+    description: ソースのカーソル位置にある音符を、楽譜で選ぶ。カーソルが音符の外にあるときは、選択を変えない。編集や選択に伴ってカーソルが動いたときは対象にしない。
     requirements: [REQ-011]
     trigger: { kind: event, description: 利用者がソースのカーソルを動かしたとき。 }
     parameters:
@@ -209,7 +220,7 @@ actionTypes:
 
   changePitch:
     displayName: 音高を変える
-    description: 音高のある音符の音名、変化、オクターブを変える。臨時記号だけの変更も含む。キーボードでは、音階に沿った1段、半音、オクターブの単位で上下できる。実音表示では、入力した音を記譜音に直して書く。
+    description: 音高のある音符の音名、変化、オクターブを変える。臨時記号だけの変更も含む。キーボードでは、音階に沿った1段、半音、オクターブの単位で上下できる。臨時記号は、調号と小節内の前の音に合わせて書き、意味が変わる後ろの音にも補う。音階に沿って動かすときは、その位置の調号に合う音になる。音名で指定したときは、いまの音に最も近いオクターブになる。実音表示では、入力した音を記譜音に直して書く。
     requirements: [REQ-020, REQ-004, REQ-026, NFR-001, NFR-002, NFR-004]
     parameters:
       score: { type: objectRef, objectType: Score, required: true }
@@ -228,13 +239,16 @@ actionTypes:
       - description: 音高のある音符であること。休符と打楽器の音は対象にしない。
         requirements: [REQ-020]
         expr: "note.kind == 'pitched'"
+      - description: 音域がオクターブ 0〜9 に収まること。
+        requirements: [REQ-020]
+        expr: "octave >= 0 && octave <= 9"
     sideEffects:
       - ソースの必要な箇所だけが書き換わり、1回の「元に戻す」で戻せる。
       - 編集した箇所の表示が先に更新され、編集した音符が選ばれたままになる。
 
   changePercussionInstrument:
     displayName: 打楽器を切り替える
-    description: 打楽器の音を、同じパートの別の打楽器に変える。表示位置、符頭、再生音の割り当てがそろって変わる。上下キーでは、五線上の表示位置の順で隣の打楽器を選ぶ。
+    description: 打楽器の音を、同じパートの別の打楽器に変える。表示位置、符頭、再生音の割り当てがそろって変わる。上下キーでは、五線上の表示位置の順(同じ位置なら定義の順)で隣の打楽器を選び、同じ位置ですでに鳴っている打楽器は飛ばす。
     requirements: [REQ-021, REQ-002, REQ-026, NFR-001, NFR-002, NFR-004]
     parameters:
       score: { type: objectRef, objectType: Score, required: true }
@@ -262,7 +276,7 @@ actionTypes:
 
   changeDuration:
     displayName: 音価を変える
-    description: 音符か休符の長さを変える。和音では、同じ位置の構成音の長さがそろって変わる。ほかの声部と、小節全体の長さは変わらない。
+    description: 音符か休符の長さを変える。和音では、同じ位置の構成音の長さがそろって変わる。ほかの声部と、小節全体の長さは変わらない。小節の長さは、弱起の小節では実際の長さを使う。1つの音符で書けない端数は、音符ならタイでつなぎ、休符なら並べる。いまの divisions で表せない長さは、その小節の divisions を細かくし、次の小節で元に戻す。連桁は、変わった範囲だけを拍ごとに付け直す。間にある強弱やコード記号の位置は動かさない。
     requirements: [REQ-022, REQ-026, NFR-001, NFR-002, NFR-004]
     parameters:
       score: { type: objectRef, objectType: Score, required: true }
@@ -274,6 +288,7 @@ actionTypes:
       - { op: modifyObject, objectType: Note, object: note, set: { noteValue: $noteValue, dots: $dots } }
       - { op: modifyObject, objectType: Note, object: note, description: 対象は選んだ音符ではなく、同じ声部の後続の音符と休符。新しい長さと重なる分だけ頭を削って短くし、全体が重なるものは取り除く。 }
       - { op: createObject, objectType: Note, set: { kind: rest }, description: 短くなったときだけ、空いた長さを、同じ声部と同じ段の休符で埋める。 }
+      - { op: modifyObject, objectType: ScorePreview, object: preview, set: { entryNoteValue: $noteValue, entryDots: $dots } }
     validations:
       - description: いまのソースを楽譜として読めて、選んだ音符の場所をその中で特定できること。全体の表示の更新が終わっていなくても、続けて編集できる。
         requirements: [REQ-026]
@@ -287,13 +302,16 @@ actionTypes:
       - description: 装飾音ではないこと。
         requirements: [REQ-022]
         expr: "!note.isGrace"
+      - description: 長さの変わる範囲が、同じ声部の音符、休符、空白だけで続いていて、端数も音符で表せること。
+        requirements: [REQ-022]
+        expr: "isContiguousVoice(note, noteValue, dots)"
     sideEffects:
       - ソースの必要な箇所だけが書き換わり、1回の「元に戻す」で戻せる。
       - 編集した箇所の表示が先に更新され、編集した音符が選ばれたままになる。
 
   enterNote:
     displayName: 音符を入力する
-    description: 休符を、指定した音高と長さの音符にする。長さの扱いは changeDuration と同じ。
+    description: 休符を、指定した音高と長さの音符にする。長さの扱いは changeDuration と同じ。オクターブは、同じ声部の直前の音に最も近いものになる。臨時記号は、調号と小節内の前の音に合わせて書き、意味が変わる後ろの音にも補う。
     requirements: [REQ-023, REQ-004, REQ-026, NFR-001, NFR-002, NFR-004]
     parameters:
       score: { type: objectRef, objectType: Score, required: true }
@@ -324,6 +342,9 @@ actionTypes:
       - description: 連符の中の音符や休符ではなく、新しい長さが連符に重ならないこと。
         requirements: [REQ-023]
         expr: "!note.isInTuplet && none(overlapped(note, noteValue, dots), n => n.isInTuplet)"
+      - description: 長さの変わる範囲が、同じ声部の音符、休符、空白だけで続いていて、端数も音符で表せること。
+        requirements: [REQ-023]
+        expr: "isContiguousVoice(note, noteValue, dots)"
     sideEffects:
       - ソースの必要な箇所だけが書き換わり、1回の「元に戻す」で戻せる。
       - 編集した箇所の表示が先に更新され、選択は、同じ声部で次にある音符か休符へ進む。
@@ -360,13 +381,16 @@ actionTypes:
       - description: 連符の中の音符や休符ではなく、新しい長さが連符に重ならないこと。
         requirements: [REQ-023]
         expr: "!note.isInTuplet && none(overlapped(note, noteValue, dots), n => n.isInTuplet)"
+      - description: 長さの変わる範囲が、同じ声部の音符、休符、空白だけで続いていて、端数も音符で表せること。
+        requirements: [REQ-023]
+        expr: "isContiguousVoice(note, noteValue, dots)"
     sideEffects:
       - ソースの必要な箇所だけが書き換わり、1回の「元に戻す」で戻せる。
       - 編集した箇所の表示が先に更新され、選択は、同じ声部で次にある音符か休符へ進む。
 
   addChordNote:
     displayName: 和音の音を加える
-    description: 選んだ音符と同じ声部、開始位置、長さで、別の音高の音を加える。
+    description: 選んだ音符と同じ声部、開始位置、長さで、別の音高の音を加える。音名で指定し、選んだ音のすぐ上に加える。臨時記号は、調号と小節内の前の音に合わせて書き、意味が変わる後ろの音にも補う。
     requirements: [REQ-024, REQ-004, REQ-026, NFR-001, NFR-002, NFR-004]
     parameters:
       score: { type: objectRef, objectType: Score, required: true }
@@ -390,7 +414,7 @@ actionTypes:
         expr: "none(chordOf(note), n => n.step == step && n.alter == alter && n.octave == octave)"
     sideEffects:
       - ソースの必要な箇所だけが書き換わり、1回の「元に戻す」で戻せる。
-      - 編集した箇所の表示が先に更新され、編集した音符が選ばれたままになる。
+      - 編集した箇所の表示が先に更新され、加えた音が選ばれる。
 
   addPercussionChordNote:
     displayName: 同時に打つ打楽器を加える
@@ -420,11 +444,11 @@ actionTypes:
         expr: "none(chordOf(note), n => n.instrument == instrument)"
     sideEffects:
       - ソースの必要な箇所だけが書き換わり、1回の「元に戻す」で戻せる。
-      - 編集した箇所の表示が先に更新され、編集した音符が選ばれたままになる。
+      - 編集した箇所の表示が先に更新され、加えた音が選ばれる。
 
   deleteNote:
     displayName: 音符を削除する
-    description: 単独の音符は同じ長さの休符にする。和音の構成音は、その音だけを取り除き、残りの音はそのまま残す。
+    description: 単独の音符は同じ長さの休符にする。和音の構成音は、その音だけを取り除き、残りの音はそのまま残す。なくなった音につながるタイを外し、休符になった範囲の連桁を付け直す。
     requirements: [REQ-025, REQ-026, NFR-001, NFR-002, NFR-004]
     parameters:
       score: { type: objectRef, objectType: Score, required: true }
@@ -443,6 +467,20 @@ actionTypes:
     sideEffects:
       - ソースの必要な箇所だけが書き換わり、1回の「元に戻す」で戻せる。
       - 編集した箇所の表示が先に更新され、休符になった音符が選ばれたままになる。和音の構成音を取り除いたときは、残った構成音の1つが選ばれる。
+
+  chooseEntryInstrument:
+    displayName: 入力する打楽器を選ぶ
+    description: 次に入力する打楽器を選ぶ。打楽器のパートの休符を選んでいるときは、上下キーでも選べる。ファイルは変わらない。
+    requirements: [REQ-021, REQ-023, NFR-001]
+    parameters:
+      preview: { type: objectRef, objectType: ScorePreview, required: true }
+      instrument: { type: objectRef, objectType: PercussionInstrument, required: true }
+    rules:
+      - { op: createLink, linkType: previewEntryInstrument, from: preview, to: instrument, description: 前に選んだ打楽器は置き換わる。 }
+    validations:
+      - description: 打楽器が、選んでいる音符と同じパートで定義されていること。
+        requirements: [REQ-023]
+        expr: "instrument.part == preview.selectedNote.measure.part"
 
 objects:
   Score:
