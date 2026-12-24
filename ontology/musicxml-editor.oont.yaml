@@ -256,7 +256,7 @@ actionTypes:
       note: { type: objectRef, objectType: Note, required: true }
       instrument: { type: objectRef, objectType: PercussionInstrument, required: true }
     rules:
-      - { op: createLink, linkType: noteInstrument, from: note, to: instrument, description: 前の打楽器とのつながりは置き換わる。 }
+      - { op: createLink, linkType: noteInstrument, from: note, to: instrument, description: 前の打楽器とのつながりは置き換わる。タイでつながった前後の音も、すべて同じ打楽器に変える。 }
     validations:
       - description: いまのソースを楽譜として読めて、選んだ音符の場所をその中で特定できること。全体の表示の更新が終わっていなくても、続けて編集できる。
         requirements: [REQ-026]
@@ -279,7 +279,7 @@ actionTypes:
 
   changeDuration:
     displayName: 音価を変える
-    description: 音符か休符の長さを変える。和音では、同じ位置の構成音の長さがそろって変わる。ほかの声部と、小節全体の長さは変わらない。小節の長さは、弱起の小節では実際の長さを使う。1つの音符で書けない端数は、音符ならタイでつなぎ、休符なら並べる。いまの divisions で表せない長さは、その小節の divisions を細かくし、次の小節で元に戻す。連桁は、変わった範囲だけを拍ごとに付け直し、その外の連桁のまとまりは変えない。間にある強弱やコード記号の位置は動かさない。長さがいまと同じなら、ソースは変えずに、次に入力する長さだけを変える。切れたタイは両側とも外し、切り離された音に臨時記号が必要なら補う。
+    description: 音符か休符の長さを変える。和音では、同じ位置の構成音の長さがそろって変わる。ほかの声部と、小節全体の長さは変わらない。小節の長さは、弱起の小節(拍子より短い最初の小節を含む)では実際の長さを使う。1つの音符で書けない端数は、音符ならタイでつなぎ、休符なら並べる。いまの divisions で表せない長さは、その小節の divisions を細かくし、次の小節で元に戻す。連桁は、変わった範囲だけを拍ごとに付け直し、その外の連桁のまとまりは変えない。間にある強弱やコード記号の位置は動かさない。長さがいまと同じなら、ソースは変えずに、次に入力する長さだけを変える。上書きした音符にあったスラーの端は、長くした音符に移し、始まりと終わりが両方なくなるスラーは取り除く。切れたタイは両側とも外し、切り離された音に臨時記号が必要なら補う。
     requirements: [REQ-022, REQ-026, NFR-001, NFR-002, NFR-004]
     parameters:
       score: { type: objectRef, objectType: Score, required: true }
@@ -457,7 +457,7 @@ actionTypes:
 
   deleteNote:
     displayName: 音符を削除する
-    description: 単独の音符は同じ長さの休符にする。和音の構成音は、その音だけを取り除き、残りの音はそのまま残す。装飾音は長さを持たないので、休符にせず取り除く。なくなった音につながるタイを外し、切り離された音に臨時記号が必要なら補う。休符になった範囲の連桁を付け直す。
+    description: 単独の音符は同じ長さの休符にする。和音の構成音は、その音だけを取り除き、残りの音はそのまま残す。装飾音は長さを持たないので、休符にせず取り除き、スラーの端は隣の音符に移す。なくなった音につながるタイを外し、切り離された音に臨時記号が必要なら補う。休符になった範囲の連桁を付け直す。
     requirements: [REQ-025, REQ-026, NFR-001, NFR-002, NFR-004]
     parameters:
       score: { type: objectRef, objectType: Score, required: true }
