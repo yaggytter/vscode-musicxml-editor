@@ -2,6 +2,13 @@
 
 MusicXML を楽譜としてプレビューする VS Code 拡張機能です。楽譜上のキーボード操作で編集し、内蔵の MIDI 音源で鳴らすこともできます。ドラム譜を含むバンド譜とオーケストラ譜を主な対象にしています。
 
+## インストール
+
+VS Code 1.100 以降が必要です。
+
+1. [Releases](https://github.com/yaggytter/vscode-musicxml-editor/releases) から `.vsix` ファイルをダウンロードします。
+2. VS Code のコマンドパレットで **拡張機能: VSIX からのインストール...** を実行し、そのファイルを選びます。
+
 ## 使い方
 
 1. `.musicxml` ファイルを開き、エディター右上のプレビューボタンを押します。拡張子が `.xml` のファイルでは、コマンドパレットから **MusicXML: 楽譜プレビューを横に開く** を実行します。
@@ -70,12 +77,13 @@ npm run typecheck
 npm test                    # 単体テスト
 npm run test:integration    # 実物の VS Code での結合テスト(初回はダウンロードあり)
 npm run ontology:check      # オントロジーの検査
+npm run package             # VSIX の作成
 ```
 
 VS Code で `F5` を押すと、サンプルのバンド譜を開いた状態で起動します。
 
 このプロジェクトはオントロジー駆動開発で進めます。挙動を変えるときは、先に `ontology/` を直します。手順は `CLAUDE.md` にあります。
 
-## ライセンス表記
+## ライセンス
 
-同梱している第三者のソフトウェアは `THIRD_PARTY_NOTICES.md` にあります。
+[MIT License](LICENSE) です。同梱している第三者のソフトウェアは `THIRD_PARTY_NOTICES.md` にあります。

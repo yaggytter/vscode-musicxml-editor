@@ -5,6 +5,11 @@
   "private": true,
   "description": "MusicXML を楽譜としてプレビューし、楽譜上のキーボード操作で編集し、内蔵の音源で鳴らす",
   "publisher": "yaggytter",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yaggytter/vscode-musicxml-editor.git"
+  },
   "categories": [
     "Visualization",
     "Other"
@@ -70,6 +75,7 @@
   },
   "scripts": {
     "build": "node esbuild.mjs",
+    "package": "npm run build && vsce package --no-dependencies",
     "typecheck": "tsc -p .",
     "test": "vitest run src",
     "test:integration": "npm run build && node test/integration/run.mjs",
