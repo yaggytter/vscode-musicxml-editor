@@ -1,0 +1,57 @@
+objectOntology: 1
+name: Starter
+description: Replace this example with the project's own domain. It shows one object type, one link, one action and the requirement trace.
+
+requirements:
+  REQ-001: { title: Members can borrow an available item, source: requirements.md }
+  REQ-002: { title: An item can be lent to one member at a time, source: requirements.md }
+
+objectTypes:
+  Member:
+    description: A person who borrows items.
+    primaryKey: memberId
+    titleProperty: name
+    properties:
+      memberId: string
+      name: string
+
+  Item:
+    description: Something that can be lent.
+    requirements: [REQ-001, REQ-002]
+    primaryKey: itemId
+    titleProperty: title
+    properties:
+      itemId: string
+      title: string
+      status: { type: string, enum: [available, lent, retired] }
+
+linkTypes:
+  itemBorrower:
+    description: The member who has the item now.
+    requirements: [REQ-002]
+    from: { objectType: Item, name: borrower, cardinality: one }
+    to: { objectType: Member, name: borrowedItems, cardinality: many }
+
+actionTypes:
+  borrowItem:
+    description: A member borrows an available item.
+    requirements: [REQ-001, REQ-002]
+    parameters:
+      item: { type: objectRef, objectType: Item, required: true }
+      member: { type: objectRef, objectType: Member, required: true }
+    rules:
+      - { op: modifyObject, objectType: Item, object: item, set: { status: lent } }
+      - { op: createLink, linkType: itemBorrower, from: item, to: member }
+    validations:
+      - description: Only an available item can be borrowed.
+        requirements: [REQ-001, REQ-002]
+        expr: "item.status == 'available'"
+    sideEffects:
+      - The member receives the return date.
+
+objects:
+  Member:
+    - { memberId: M-1, name: Aiko }
+  Item:
+    - { itemId: I-1, title: Cordless drill, status: available }
+    - { itemId: I-2, title: Ladder, status: lent, borrower: M-1 }

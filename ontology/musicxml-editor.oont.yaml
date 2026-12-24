@@ -1,0 +1,464 @@
+objectOntology: 1
+name: MusicXML Editor
+description: MusicXML を楽譜として表示し、楽譜上のキーボード操作で編集する。対象はドラム譜を含むバンド譜とオーケストラ譜。
+
+requirements:
+  REQ-001: { title: MusicXML を楽譜としてプレビューする, source: requirements.md }
+  REQ-002: { title: ドラム譜を表示する, source: requirements.md }
+  REQ-003: { title: 多数のパートを持つ総譜を表示する, source: requirements.md }
+  REQ-004: { title: 記譜音と実音の表示を切り替える, source: requirements.md }
+  REQ-010: { title: 楽譜上で音符を選ぶ, source: requirements.md }
+  REQ-011: { title: 楽譜とソースの位置を同期する, source: requirements.md }
+  REQ-020: { title: 音高と臨時記号を変える, source: requirements.md }
+  REQ-021: { title: 打楽器を切り替える, source: requirements.md }
+  REQ-022: { title: 音価を変える, source: requirements.md }
+  REQ-023: { title: 音符を入力する, source: requirements.md }
+  REQ-024: { title: 和音の音を加える, source: requirements.md }
+  REQ-025: { title: 音符を削除する, source: requirements.md }
+  REQ-026: { title: 安全に編集できないときは拒否する, source: requirements.md }
+  NFR-001: { title: 編集した箇所以外のソースを変えない, source: requirements.md }
+  NFR-002: { title: 1回の編集を1回の「元に戻す」で戻せる, source: requirements.md }
+  NFR-003: { title: 楽譜を外部に送らない, source: requirements.md }
+  NFR-004: { title: 大きな総譜でも編集の反応を保つ, source: requirements.md }
+
+objectTypes:
+  Score:
+    displayName: 楽譜
+    description: 開いている1つの MusicXML 文書。ソースのテキストが唯一の正で、表示も編集もここから始まる。
+    requirements: [REQ-001, NFR-001]
+    primaryKey: scoreId
+    titleProperty: title
+    properties:
+      scoreId: { type: string, description: 開いている文書を指す識別子。ファイルには書き込まない。 }
+      title: string
+      sourceState: { type: string, enum: [readable, malformed, unsupported], description: ソースを楽譜として読めるか。malformed は XML として壊れている状態、unsupported は対象外の形式(score-timewise や、MusicXML ではない XML)。 }
+
+  Part:
+    displayName: パート
+    description: 1つの楽器、または1人の奏者の譜面。バンド譜のギターやドラム、総譜の第1ヴァイオリンなど。
+    requirements: [REQ-003]
+    primaryKey: partId
+    titleProperty: name
+    properties:
+      partId: { type: string, description: ファイルに書かれたパートの ID。 }
+      name: string
+      isPercussion: { type: boolean, description: 音高のない打楽器のパートか。 }
+
+  Measure:
+    displayName: 小節
+    description: 1つのパートの1小節。
+    requirements: [REQ-003, REQ-004, REQ-022]
+    primaryKey: measureId
+    titleProperty: number
+    properties:
+      measureId: { type: string, description: パートと、その中の順番で決まる。小節番号は重複することがあるので使わない。 }
+      number: { type: string, description: 表示上の小節番号。 }
+      length: { type: decimal, unit: 4分音符, description: 小節の長さ。4/4 拍子なら 4。 }
+      transposeChromatic: { type: integer, unit: 半音, description: 記譜音から実音への差。オクターブの差も含む。B♭ クラリネットは -2、ギターは -12、移調しない楽器は 0。持ち替えで途中から変わるため、小節ごとに持つ。 }
+      transposeDiatonic: { type: integer, unit: 度, description: 記譜音から実音への音名のずれ。オクターブの差も含む。B♭ クラリネットは -1、ギターは -7。実音の入力を記譜音に直すとき、C♯ と D♭ のどちらで書くかを決める。 }
+
+  Note:
+    displayName: 音符・休符
+    description: 声部の中の1つの音、または休符。和音は、同じ声部で同じ開始位置にある複数の音符として表す。
+    requirements: [REQ-010, REQ-002, REQ-024, NFR-001]
+    primaryKey: noteId
+    properties:
+      noteId: { type: string, description: 開いている間だけ有効な識別子。ファイルには書き込まない。 }
+      kind: { type: string, enum: [pitched, percussion, rest], description: 音高のある音、打楽器の音、休符のどれか。 }
+      voice: { type: string, description: 声部。1つの五線に複数の声部を書ける。 }
+      staff: { type: integer, description: パートの中の何段目の五線か。ピアノやハープは2段を持つ。加えた和音の音や、空きを埋める休符も、元の音符と同じ段に置く。 }
+      onset: { type: decimal, unit: 4分音符, description: 小節の頭からの開始位置。 }
+      step: { type: string, enum: [C, D, E, F, G, A, B], description: 記譜音の音名。音高のある音だけが持つ。 }
+      alter: { type: integer, unit: 半音, description: 記譜音の変化。 }
+      octave: { type: integer, description: 記譜音のオクターブ。 }
+      noteValue: { type: string, enum: [whole, half, quarter, eighth, 16th, 32nd, 64th] }
+      dots: { type: integer, description: 付点の数。 }
+      isGrace: { type: boolean, description: 装飾音か。装飾音は拍の長さを持たない。 }
+      isInTuplet: { type: boolean, description: 3連符などの連符に含まれるか。 }
+
+  PercussionInstrument:
+    displayName: 打楽器
+    description: 打楽器のパートで定義された楽器。バスドラム、スネア、ハイハットなど。譜面でまだ使われていない楽器の表示位置と符頭は、一般的なドラム譜の配置を初期値にする。
+    requirements: [REQ-002, REQ-021]
+    primaryKey: instrumentId
+    titleProperty: name
+    properties:
+      instrumentId: { type: string, description: ファイルに書かれた楽器の ID。 }
+      name: string
+      displayStep: { type: string, enum: [C, D, E, F, G, A, B], description: 五線上の表示位置の音名。ファイルの楽器定義には書かれないので、その楽器を使っている音符から読み取る。 }
+      displayOctave: { type: integer, description: 五線上の表示位置のオクターブ。 }
+      notehead: { type: string, description: 符頭の形。normal や x など。表示位置と同じく、音符から読み取る。 }
+
+  ScorePreview:
+    displayName: 楽譜プレビュー
+    description: 楽譜の表示。表示の設定と選択はここに持ち、ファイルには書き込まない。
+    requirements: [REQ-001, REQ-004, REQ-010]
+    primaryKey: previewId
+    properties:
+      previewId: string
+      displayState: { type: string, enum: [current, updating, stale], description: 表示がソースに追いついているか。stale は、ソースを読めないため直前の楽譜を残している状態。 }
+      pitchView: { type: string, enum: [written, sounding], description: 記譜音か実音か。 }
+      zoomPercent: { type: integer, unit: '%' }
+
+linkTypes:
+  scorePart:
+    requirements: [REQ-003]
+    from: { objectType: Part, name: score, cardinality: one }
+    to: { objectType: Score, name: parts, cardinality: many }
+  partMeasure:
+    requirements: [REQ-003]
+    from: { objectType: Measure, name: part, cardinality: one }
+    to: { objectType: Part, name: measures, cardinality: many }
+  measureNote:
+    requirements: [REQ-010]
+    from: { objectType: Note, name: measure, cardinality: one }
+    to: { objectType: Measure, name: notes, cardinality: many }
+  partInstrument:
+    requirements: [REQ-021]
+    from: { objectType: PercussionInstrument, name: part, cardinality: one }
+    to: { objectType: Part, name: instruments, cardinality: many }
+  noteInstrument:
+    description: 打楽器の音が、どの楽器の音か。音高のある音と休符は、このつながりを持たない。
+    requirements: [REQ-002, REQ-021]
+    from: { objectType: Note, name: instrument, cardinality: one }
+    to: { objectType: PercussionInstrument, name: notes, cardinality: many }
+  previewScore:
+    requirements: [REQ-001]
+    from: { objectType: ScorePreview, name: score, cardinality: one }
+    to: { objectType: Score, name: previews, cardinality: many }
+  previewSelection:
+    description: プレビューで選ばれている音符。何も選んでいないこともある。
+    requirements: [REQ-010]
+    from: { objectType: ScorePreview, name: selectedNote, cardinality: one }
+    to: { objectType: Note, name: selectedIn, cardinality: many }
+
+actionTypes:
+  openPreview:
+    displayName: プレビューを開く
+    description: 楽譜を五線譜で表示する。全パートを、打楽器の記譜も含めてファイルの指定どおりに描く。最初は記譜音で表示する。その楽譜のプレビューがすでにあれば、新しく作らずに前面に出す。ネットワークには接続しない。
+    requirements: [REQ-001, REQ-002, REQ-003, REQ-004, NFR-003]
+    parameters:
+      score: { type: objectRef, objectType: Score, required: true }
+      previewId: { type: string, required: true }
+    rules:
+      - op: createObject
+        objectType: ScorePreview
+        set: { previewId: $previewId, displayState: updating, pitchView: written, zoomPercent: 100 }
+      - { op: createLink, linkType: previewScore, from: previewId, to: score }
+
+  refreshPreview:
+    displayName: 表示を更新する
+    description: ソースの変更を表示に反映する。反映が終わるまで、表示の状態は updating になる。ソースを読めないときは直前の楽譜を残し(まだ何も表示していなければ問題だけを示し)、読めるようになったら更新する。
+    requirements: [REQ-001, NFR-003, NFR-004]
+    trigger: { kind: event, description: ソースが変わったとき(入力が落ち着くのを待つ)と、記譜音・実音の表示が切り替わったとき。 }
+    parameters:
+      score: { type: objectRef, objectType: Score, required: true }
+      preview: { type: objectRef, objectType: ScorePreview, required: true }
+      sourceState: { type: string, required: true, enum: [readable, malformed, unsupported] }
+      displayState: { type: string, required: true, enum: [current, stale], description: 読めたら current、読めなければ stale。 }
+    rules:
+      - { op: modifyObject, objectType: Score, object: score, set: { sourceState: $sourceState } }
+      - { op: modifyObject, objectType: ScorePreview, object: preview, set: { displayState: $displayState } }
+    sideEffects:
+      - ソースを読めないときは、問題の内容と、わかる場合はその位置をプレビューに示す。
+
+  changePitchView:
+    displayName: 記譜音と実音を切り替える
+    description: 移調楽器の表示を、記譜音と実音で切り替える。調号も合わせて変わる。ギターやコントラバスのように、記譜音と実音の差がオクターブだけの楽器は、実音表示でも記譜のまま動かさない。ファイルは変わらない。
+    requirements: [REQ-004, NFR-001]
+    parameters:
+      preview: { type: objectRef, objectType: ScorePreview, required: true }
+      pitchView: { type: string, required: true, enum: [written, sounding] }
+    rules:
+      - { op: modifyObject, objectType: ScorePreview, object: preview, set: { pitchView: $pitchView } }
+
+  changeZoom:
+    displayName: 拡大率を変える
+    description: 楽譜の表示の大きさを変える。25〜400% の範囲に収め、外れた値は端の値にする。ファイルは変わらない。
+    requirements: [REQ-001]
+    parameters:
+      preview: { type: objectRef, objectType: ScorePreview, required: true }
+      zoomPercent: { type: integer, required: true, description: 拡大率(%)。 }
+    rules:
+      - { op: modifyObject, objectType: ScorePreview, object: preview, set: { zoomPercent: $zoomPercent } }
+
+  selectNote:
+    displayName: 音符を選ぶ
+    description: 楽譜の音符か休符を、クリックかキーボードで選ぶ。和音は構成音を1つずつ選ぶ。前の選択は置き換わる。
+    requirements: [REQ-010, REQ-011]
+    parameters:
+      preview: { type: objectRef, objectType: ScorePreview, required: true }
+      note: { type: objectRef, objectType: Note, required: true }
+    rules:
+      - { op: createLink, linkType: previewSelection, from: preview, to: note }
+    sideEffects:
+      - ソースの該当箇所が示される。キーボードの操作先は楽譜のまま変わらない。
+
+  followSourceCursor:
+    displayName: ソースのカーソルに合わせて選ぶ
+    description: ソースのカーソル位置にある音符を、楽譜で選ぶ。カーソルが音符の外にあるときは、選択を変えない。
+    requirements: [REQ-011]
+    trigger: { kind: event, description: 利用者がソースのカーソルを動かしたとき。 }
+    parameters:
+      preview: { type: objectRef, objectType: ScorePreview, required: true }
+      note: { type: objectRef, objectType: Note, required: true }
+    rules:
+      - { op: createLink, linkType: previewSelection, from: preview, to: note }
+    sideEffects:
+      - 選んだ音符が見える位置まで、楽譜が動く。
+
+  changePitch:
+    displayName: 音高を変える
+    description: 音高のある音符の音名、変化、オクターブを変える。臨時記号だけの変更も含む。キーボードでは、音階に沿った1段、半音、オクターブの単位で上下できる。実音表示では、入力した音を記譜音に直して書く。
+    requirements: [REQ-020, REQ-004, REQ-026, NFR-001, NFR-002, NFR-004]
+    parameters:
+      score: { type: objectRef, objectType: Score, required: true }
+      preview: { type: objectRef, objectType: ScorePreview, required: true }
+      note: { type: objectRef, objectType: Note, required: true }
+      step: { type: string, required: true, enum: [C, D, E, F, G, A, B], description: 記譜音の音名。実音表示での入力は、記譜音に直してから渡す。 }
+      alter: { type: integer, required: true, description: 記譜音の変化(半音単位)。シャープは 1、フラットは -1、なしは 0。 }
+      octave: { type: integer, required: true, description: 記譜音のオクターブ。 }
+    rules:
+      - { op: modifyObject, objectType: Note, object: note, set: { step: $step, alter: $alter, octave: $octave } }
+      - { op: modifyObject, objectType: Note, object: note, set: { step: $step, alter: $alter, octave: $octave }, description: タイでつながった前後の音符も、すべて同じ音高に変える。 }
+    validations:
+      - description: いまのソースを楽譜として読めて、選んだ音符の場所をその中で特定できること。全体の表示の更新が終わっていなくても、続けて編集できる。
+        requirements: [REQ-026]
+        expr: "score.sourceState == 'readable' && isLocatedInSource(note, score)"
+      - description: 音高のある音符であること。休符と打楽器の音は対象にしない。
+        requirements: [REQ-020]
+        expr: "note.kind == 'pitched'"
+    sideEffects:
+      - ソースの必要な箇所だけが書き換わり、1回の「元に戻す」で戻せる。
+      - 編集した箇所の表示が先に更新され、編集した音符が選ばれたままになる。
+
+  changePercussionInstrument:
+    displayName: 打楽器を切り替える
+    description: 打楽器の音を、同じパートの別の打楽器に変える。表示位置、符頭、再生音の割り当てがそろって変わる。上下キーでは、五線上の表示位置の順で隣の打楽器を選ぶ。
+    requirements: [REQ-021, REQ-002, REQ-026, NFR-001, NFR-002, NFR-004]
+    parameters:
+      score: { type: objectRef, objectType: Score, required: true }
+      preview: { type: objectRef, objectType: ScorePreview, required: true }
+      note: { type: objectRef, objectType: Note, required: true }
+      instrument: { type: objectRef, objectType: PercussionInstrument, required: true }
+    rules:
+      - { op: createLink, linkType: noteInstrument, from: note, to: instrument, description: 前の打楽器とのつながりは置き換わる。 }
+    validations:
+      - description: いまのソースを楽譜として読めて、選んだ音符の場所をその中で特定できること。全体の表示の更新が終わっていなくても、続けて編集できる。
+        requirements: [REQ-026]
+        expr: "score.sourceState == 'readable' && isLocatedInSource(note, score)"
+      - description: 打楽器の音であること。
+        requirements: [REQ-021]
+        expr: "note.kind == 'percussion'"
+      - description: 打楽器が、その音符と同じパートで定義されていること。
+        requirements: [REQ-021]
+        expr: "instrument.part == note.measure.part"
+      - description: その音符に、打楽器の指定があること。
+        requirements: [REQ-021]
+        expr: "note.instrument != null"
+    sideEffects:
+      - ソースの必要な箇所だけが書き換わり、1回の「元に戻す」で戻せる。
+      - 編集した箇所の表示が先に更新され、編集した音符が選ばれたままになる。
+
+  changeDuration:
+    displayName: 音価を変える
+    description: 音符か休符の長さを変える。和音では、同じ位置の構成音の長さがそろって変わる。ほかの声部と、小節全体の長さは変わらない。
+    requirements: [REQ-022, REQ-026, NFR-001, NFR-002, NFR-004]
+    parameters:
+      score: { type: objectRef, objectType: Score, required: true }
+      preview: { type: objectRef, objectType: ScorePreview, required: true }
+      note: { type: objectRef, objectType: Note, required: true }
+      noteValue: { type: string, required: true, enum: [whole, half, quarter, eighth, 16th, 32nd, 64th] }
+      dots: { type: integer, required: true, description: 付点の数。 }
+    rules:
+      - { op: modifyObject, objectType: Note, object: note, set: { noteValue: $noteValue, dots: $dots } }
+      - { op: modifyObject, objectType: Note, object: note, description: 対象は選んだ音符ではなく、同じ声部の後続の音符と休符。新しい長さと重なる分だけ頭を削って短くし、全体が重なるものは取り除く。 }
+      - { op: createObject, objectType: Note, set: { kind: rest }, description: 短くなったときだけ、空いた長さを、同じ声部と同じ段の休符で埋める。 }
+    validations:
+      - description: いまのソースを楽譜として読めて、選んだ音符の場所をその中で特定できること。全体の表示の更新が終わっていなくても、続けて編集できる。
+        requirements: [REQ-026]
+        expr: "score.sourceState == 'readable' && isLocatedInSource(note, score)"
+      - description: 新しい長さが小節線を越えないこと。
+        requirements: [REQ-022]
+        expr: "note.onset + lengthOf(noteValue, dots) <= note.measure.length"
+      - description: 連符の中の音符や休符ではなく、新しい長さが連符に重ならないこと。
+        requirements: [REQ-022]
+        expr: "!note.isInTuplet && none(overlapped(note, noteValue, dots), n => n.isInTuplet)"
+      - description: 装飾音ではないこと。
+        requirements: [REQ-022]
+        expr: "!note.isGrace"
+    sideEffects:
+      - ソースの必要な箇所だけが書き換わり、1回の「元に戻す」で戻せる。
+      - 編集した箇所の表示が先に更新され、編集した音符が選ばれたままになる。
+
+  enterNote:
+    displayName: 音符を入力する
+    description: 休符を、指定した音高と長さの音符にする。長さの扱いは changeDuration と同じ。
+    requirements: [REQ-023, REQ-004, REQ-026, NFR-001, NFR-002, NFR-004]
+    parameters:
+      score: { type: objectRef, objectType: Score, required: true }
+      preview: { type: objectRef, objectType: ScorePreview, required: true }
+      note: { type: objectRef, objectType: Note, required: true }
+      step: { type: string, required: true, enum: [C, D, E, F, G, A, B], description: 記譜音の音名。実音表示での入力は、記譜音に直してから渡す。 }
+      alter: { type: integer, required: true, description: 記譜音の変化(半音単位)。シャープは 1、フラットは -1、なしは 0。 }
+      octave: { type: integer, required: true, description: 記譜音のオクターブ。 }
+      noteValue: { type: string, required: true, enum: [whole, half, quarter, eighth, 16th, 32nd, 64th] }
+      dots: { type: integer, required: true, description: 付点の数。 }
+    rules:
+      - { op: modifyObject, objectType: Note, object: note, set: { kind: pitched, step: $step, alter: $alter, octave: $octave, noteValue: $noteValue, dots: $dots } }
+      - { op: modifyObject, objectType: Note, object: note, description: 対象は選んだ音符ではなく、同じ声部の後続の音符と休符。新しい長さと重なる分だけ頭を削って短くし、全体が重なるものは取り除く。 }
+      - { op: createObject, objectType: Note, set: { kind: rest }, description: 短くなったときだけ、空いた長さを、同じ声部と同じ段の休符で埋める。 }
+    validations:
+      - description: いまのソースを楽譜として読めて、選んだ音符の場所をその中で特定できること。全体の表示の更新が終わっていなくても、続けて編集できる。
+        requirements: [REQ-026]
+        expr: "score.sourceState == 'readable' && isLocatedInSource(note, score)"
+      - description: 入力先が休符であること。
+        requirements: [REQ-023]
+        expr: "note.kind == 'rest'"
+      - description: 音高のある楽器のパートであること。
+        requirements: [REQ-023]
+        expr: "note.measure.part.isPercussion == false"
+      - description: 新しい長さが小節線を越えないこと。
+        requirements: [REQ-023]
+        expr: "note.onset + lengthOf(noteValue, dots) <= note.measure.length"
+      - description: 連符の中の音符や休符ではなく、新しい長さが連符に重ならないこと。
+        requirements: [REQ-023]
+        expr: "!note.isInTuplet && none(overlapped(note, noteValue, dots), n => n.isInTuplet)"
+    sideEffects:
+      - ソースの必要な箇所だけが書き換わり、1回の「元に戻す」で戻せる。
+      - 編集した箇所の表示が先に更新され、選択は、同じ声部で次にある音符か休符へ進む。
+
+  enterPercussionNote:
+    displayName: 打楽器の音を入力する
+    description: ドラム譜の休符を、指定した打楽器と長さの音にする。長さの扱いは changeDuration と同じ。
+    requirements: [REQ-023, REQ-002, REQ-026, NFR-001, NFR-002, NFR-004]
+    parameters:
+      score: { type: objectRef, objectType: Score, required: true }
+      preview: { type: objectRef, objectType: ScorePreview, required: true }
+      note: { type: objectRef, objectType: Note, required: true }
+      instrument: { type: objectRef, objectType: PercussionInstrument, required: true }
+      noteValue: { type: string, required: true, enum: [whole, half, quarter, eighth, 16th, 32nd, 64th] }
+      dots: { type: integer, required: true, description: 付点の数。 }
+    rules:
+      - { op: modifyObject, objectType: Note, object: note, set: { kind: percussion, noteValue: $noteValue, dots: $dots } }
+      - { op: createLink, linkType: noteInstrument, from: note, to: instrument }
+      - { op: modifyObject, objectType: Note, object: note, description: 対象は選んだ音符ではなく、同じ声部の後続の音符と休符。新しい長さと重なる分だけ頭を削って短くし、全体が重なるものは取り除く。 }
+      - { op: createObject, objectType: Note, set: { kind: rest }, description: 短くなったときだけ、空いた長さを、同じ声部と同じ段の休符で埋める。 }
+    validations:
+      - description: いまのソースを楽譜として読めて、選んだ音符の場所をその中で特定できること。全体の表示の更新が終わっていなくても、続けて編集できる。
+        requirements: [REQ-026]
+        expr: "score.sourceState == 'readable' && isLocatedInSource(note, score)"
+      - description: 入力先が休符であること。
+        requirements: [REQ-023]
+        expr: "note.kind == 'rest'"
+      - description: 打楽器が、その音符と同じパートで定義されていること。
+        requirements: [REQ-023]
+        expr: "instrument.part == note.measure.part"
+      - description: 新しい長さが小節線を越えないこと。
+        requirements: [REQ-023]
+        expr: "note.onset + lengthOf(noteValue, dots) <= note.measure.length"
+      - description: 連符の中の音符や休符ではなく、新しい長さが連符に重ならないこと。
+        requirements: [REQ-023]
+        expr: "!note.isInTuplet && none(overlapped(note, noteValue, dots), n => n.isInTuplet)"
+    sideEffects:
+      - ソースの必要な箇所だけが書き換わり、1回の「元に戻す」で戻せる。
+      - 編集した箇所の表示が先に更新され、選択は、同じ声部で次にある音符か休符へ進む。
+
+  addChordNote:
+    displayName: 和音の音を加える
+    description: 選んだ音符と同じ声部、開始位置、長さで、別の音高の音を加える。
+    requirements: [REQ-024, REQ-004, REQ-026, NFR-001, NFR-002, NFR-004]
+    parameters:
+      score: { type: objectRef, objectType: Score, required: true }
+      preview: { type: objectRef, objectType: ScorePreview, required: true }
+      note: { type: objectRef, objectType: Note, required: true }
+      newNoteId: { type: string, required: true }
+      step: { type: string, required: true, enum: [C, D, E, F, G, A, B], description: 記譜音の音名。実音表示での入力は、記譜音に直してから渡す。 }
+      alter: { type: integer, required: true, description: 記譜音の変化(半音単位)。シャープは 1、フラットは -1、なしは 0。 }
+      octave: { type: integer, required: true, description: 記譜音のオクターブ。 }
+    rules:
+      - { op: createObject, objectType: Note, set: { noteId: $newNoteId, kind: pitched, step: $step, alter: $alter, octave: $octave }, description: 声部、開始位置、長さ、小節は、選んだ音符と同じになる。 }
+    validations:
+      - description: いまのソースを楽譜として読めて、選んだ音符の場所をその中で特定できること。全体の表示の更新が終わっていなくても、続けて編集できる。
+        requirements: [REQ-026]
+        expr: "score.sourceState == 'readable' && isLocatedInSource(note, score)"
+      - description: 音高のある音符であること。
+        requirements: [REQ-024]
+        expr: "note.kind == 'pitched'"
+      - description: 同じ音高の音が、その和音にまだないこと。
+        requirements: [REQ-024]
+        expr: "none(chordOf(note), n => n.step == step && n.alter == alter && n.octave == octave)"
+    sideEffects:
+      - ソースの必要な箇所だけが書き換わり、1回の「元に戻す」で戻せる。
+      - 編集した箇所の表示が先に更新され、編集した音符が選ばれたままになる。
+
+  addPercussionChordNote:
+    displayName: 同時に打つ打楽器を加える
+    description: 選んだ打楽器の音と同じ声部、開始位置、長さで、別の打楽器の音を加える。
+    requirements: [REQ-024, REQ-002, REQ-026, NFR-001, NFR-002, NFR-004]
+    parameters:
+      score: { type: objectRef, objectType: Score, required: true }
+      preview: { type: objectRef, objectType: ScorePreview, required: true }
+      note: { type: objectRef, objectType: Note, required: true }
+      newNoteId: { type: string, required: true }
+      instrument: { type: objectRef, objectType: PercussionInstrument, required: true }
+    rules:
+      - { op: createObject, objectType: Note, set: { noteId: $newNoteId, kind: percussion }, description: 声部、開始位置、長さ、小節は、選んだ音符と同じになる。 }
+      - { op: createLink, linkType: noteInstrument, from: newNoteId, to: instrument }
+    validations:
+      - description: いまのソースを楽譜として読めて、選んだ音符の場所をその中で特定できること。全体の表示の更新が終わっていなくても、続けて編集できる。
+        requirements: [REQ-026]
+        expr: "score.sourceState == 'readable' && isLocatedInSource(note, score)"
+      - description: 打楽器の音であること。
+        requirements: [REQ-024]
+        expr: "note.kind == 'percussion'"
+      - description: 打楽器が、その音符と同じパートで定義されていること。
+        requirements: [REQ-024]
+        expr: "instrument.part == note.measure.part"
+      - description: 同じ打楽器の音が、同じ位置にまだないこと。
+        requirements: [REQ-024]
+        expr: "none(chordOf(note), n => n.instrument == instrument)"
+    sideEffects:
+      - ソースの必要な箇所だけが書き換わり、1回の「元に戻す」で戻せる。
+      - 編集した箇所の表示が先に更新され、編集した音符が選ばれたままになる。
+
+  deleteNote:
+    displayName: 音符を削除する
+    description: 単独の音符は同じ長さの休符にする。和音の構成音は、その音だけを取り除き、残りの音はそのまま残す。
+    requirements: [REQ-025, REQ-026, NFR-001, NFR-002, NFR-004]
+    parameters:
+      score: { type: objectRef, objectType: Score, required: true }
+      preview: { type: objectRef, objectType: ScorePreview, required: true }
+      note: { type: objectRef, objectType: Note, required: true }
+    rules:
+      - { op: modifyObject, objectType: Note, object: note, set: { kind: rest }, description: 単独の音符のとき。音高や打楽器とのつながりはなくなる。 }
+      - { op: deleteObject, objectType: Note, object: note, description: 和音の構成音のとき。 }
+    validations:
+      - description: いまのソースを楽譜として読めて、選んだ音符の場所をその中で特定できること。全体の表示の更新が終わっていなくても、続けて編集できる。
+        requirements: [REQ-026]
+        expr: "score.sourceState == 'readable' && isLocatedInSource(note, score)"
+      - description: 休符ではないこと。
+        requirements: [REQ-025]
+        expr: "note.kind != 'rest'"
+    sideEffects:
+      - ソースの必要な箇所だけが書き換わり、1回の「元に戻す」で戻せる。
+      - 編集した箇所の表示が先に更新され、休符になった音符が選ばれたままになる。和音の構成音を取り除いたときは、残った構成音の1つが選ばれる。
+
+objects:
+  Score:
+    - { scoreId: S-1, title: バンド譜の例, sourceState: readable }
+  Part:
+    - { partId: P1, name: Drumset, isPercussion: true, score: S-1 }
+    - { partId: P2, name: Clarinet in B♭, isPercussion: false, score: S-1 }
+  Measure:
+    - { measureId: P1-1, number: "1", length: 4, transposeChromatic: 0, transposeDiatonic: 0, part: P1 }
+    - { measureId: P2-1, number: "1", length: 4, transposeChromatic: -2, transposeDiatonic: -1, part: P2 }
+  PercussionInstrument:
+    - { instrumentId: P1-I37, name: Bass Drum, displayStep: F, displayOctave: 4, notehead: normal, part: P1 }
+    - { instrumentId: P1-I39, name: Snare, displayStep: C, displayOctave: 5, notehead: normal, part: P1 }
+    - { instrumentId: P1-I43, name: Closed Hi-Hat, displayStep: G, displayOctave: 5, notehead: x, part: P1 }
+  Note:
+    - { noteId: n1, kind: percussion, voice: "1", staff: 1, onset: 0, noteValue: eighth, dots: 0, measure: P1-1, instrument: P1-I43 }
+    - { noteId: n2, kind: percussion, voice: "2", staff: 1, onset: 0, noteValue: quarter, dots: 0, measure: P1-1, instrument: P1-I37 }
+    - { noteId: n3, kind: pitched, voice: "1", staff: 1, onset: 0, step: D, alter: 0, octave: 5, noteValue: half, dots: 0, measure: P2-1 }
+    - { noteId: n4, kind: rest, voice: "1", staff: 1, onset: 2, noteValue: half, dots: 0, measure: P2-1 }

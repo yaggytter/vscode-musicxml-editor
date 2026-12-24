@@ -1,0 +1,16 @@
+{
+  "name": "vscode-musicxml-editor",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Preview and edit MusicXML scores in VS Code",
+  "scripts": {
+    "ontology:check": "oont validate --strict ontology",
+    "ontology:trace": "oont trace --strict ontology --code src",
+    "ontology:coverage": "oont coverage --strict ontology --code src",
+    "ontology:commits": "oont commits main..HEAD --ontology ontology/musicxml-editor.oont.yaml --code src",
+    "ontology:summary": "oont export summary ontology/musicxml-editor.oont.yaml"
+  },
+  "devDependencies": {
+    "@yaggytter/object-ontology-cli": "^0.10.1"
+  }
+}
