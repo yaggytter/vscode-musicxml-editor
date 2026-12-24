@@ -122,14 +122,17 @@ class Rewrite {
   }
 
   takeTime(first: PlacedNote, end: number, needed: number, rest: readonly PlacedItem[]): readonly Output[] {
+    // The voice may go on behind a <backup>, where its notes would be overlapped.
+    const back = rest.findIndex(({ name }) => name === 'backup');
+    const isElsewhere = back >= 0 && rest.slice(back).some(({ note, onset, end: noteEnd }) =>
+      note?.voice === first.note.voice && onset < end && noteEnd > first.end);
+    if (isElsewhere) reject(NOT_CONTIGUOUS);
     const output: Output[] = [];
     let left = needed;
     let position = 0;
     while (left > 0 && position < rest.length) {
       const item = rest[position] as PlacedItem;
       if (item.name === 'backup') {
-        const isElsewhere = rest.slice(position).some(({ note, onset, end: noteEnd }) => note?.voice === first.note.voice && onset < end && noteEnd > first.end);
-        if (isElsewhere) reject(NOT_CONTIGUOUS);
         // The voice ended early: it grows into the free time before the bar line.
         output.push({ ...keep(item), xml: withDuration(item, item.onset - item.end + left) });
         left = 0;

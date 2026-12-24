@@ -60,5 +60,7 @@ export function addressOf(address: NoteAddress, items: readonly Item[], itemInde
 function isSameSound(a: NoteInfo, b: NoteInfo): boolean {
   const key = ({ pitch, display }: NoteInfo) =>
     pitch ? `${pitch.step}${pitch.alter}/${pitch.octave}` : `${display?.step}/${display?.octave}`;
-  return key(a) === key(b);
+  // Two drums can share a line of the staff.
+  const isOtherDrum = a.instrument !== undefined && b.instrument !== undefined && a.instrument !== b.instrument;
+  return key(a) === key(b) && !isOtherDrum;
 }

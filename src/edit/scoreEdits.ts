@@ -55,12 +55,16 @@ export function changePercussionInstrument(
   instrument: PercussionInstrument,
   instruments: readonly PercussionInstrument[],
 ): EditResult {
-  const { target, measure, chord } = findNote(index, address);
+  const { target, measure } = findNote(index, address);
   if (target.note.kind !== 'percussion') reject('打楽器を切り替えられるのは、打楽器の音だけです。');
   if (!target.note.instrument) reject('この音符には打楽器の指定がないため、切り替えられません。');
   requireOwnInstrument(instrument, instruments);
-  if (chord.some((item) => item !== target && item.note.instrument === instrument.id)) reject('同じ打楽器の音が、ここにすでにあります。');
   const chain = tiedChain(index, address);
+  const isTaken = chain.some((item) => {
+    const tied = findNote(index, item);
+    return tied.chord.some((member) => member.index !== tied.target.index && member.note.instrument === instrument.id);
+  });
+  if (isTaken) reject('同じ打楽器の音が、ここにすでにあります。');
   const replacements = [...new Set(chain.map((item) => item.measure))].flatMap((number) => {
     const items = number === address.measure ? measure.items : (readMeasure(index, address.part, number)?.items ?? []);
     const changed = chain.filter((item) => item.measure === number).map(({ note }) => note);
@@ -147,8 +151,7 @@ export function deleteNote(index: ScoreIndex, address: NoteAddress): EditResult 
   const done = fixAccidentals(untied, target.note.staff, pitches, undefined, startState);
   return {
     replacements: [...replaceMeasure(index, address.part, address.measure, done), ...others],
-    // After the last note of a measure, the one before it is next to the removed one.
-    selected: addressOf(address, done, selected >= done.findLastIndex(({ name }) => name === 'note') ? done.findLastIndex(({ name }) => name === 'note') : selected),
+    selected: addressOf(address, done, neighbourAt(done, selected, target.note.voice)),
   };
 }
 
@@ -161,6 +164,14 @@ function removeGrace({ measure, target }: NoteContext): { items: readonly Item[]
   const left = measure.items.toSpliced(target.index, 1);
   const slurred = moveSlurEnds(left, notationsOf(target.xml, 'slur'), voice, target.index);
   return { items: rebeamGraces(slurred, voice, target.index), selected: target.index };
+}
+
+/** The item to select after a removal: preferably in the same voice, what follows first. */
+function neighbourAt(items: readonly Item[], index: number, voice: string): number {
+  const notes = place(items).filter(isNote);
+  const own = notes.filter(({ note }) => note.voice === voice);
+  const near = (candidates: readonly PlacedNote[]) => candidates.find((item) => item.index >= index) ?? candidates.at(-1);
+  return (near(own) ?? near(notes))?.index ?? index;
 }
 
 function removeMember({ measure, target, chord }: NoteContext): { items: readonly Item[]; selected: number } {

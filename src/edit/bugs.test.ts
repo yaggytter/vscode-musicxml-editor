@@ -8,6 +8,7 @@ import { ScoreSession } from '../preview/scoreSession';
 import { noteAtOffset, noteRange } from '../score/navigate';
 import { percussionOf } from '../score/percussion';
 import { indexScore } from '../score/scoreIndex';
+import { perform } from './editor';
 import { EditRejection } from './rejection';
 import { applyReplacements, type EditResult } from './scoreDraft';
 import { addChordNote, changeDuration, changePercussionInstrument, changePitch, deleteNote } from './scoreEdits';
@@ -176,5 +177,56 @@ describe('unusual measures', () => {
     const start = two.indexOf('<measure number="2">');
     const end = two.indexOf('<measure number="3">');
     expect(session.stepBack(one, [{ start, end, text: '' }], 2)).toBeUndefined();
+  });
+});
+
+describe('drums that share a line or a moment', () => {
+  const instruments = ['H G 5', 'S C 5', 'X C 5', 'K F 4'].map((text) => {
+    const [id = '', displayStep = '', octave] = text.split(' ');
+    return { id, name: id, displayStep, displayOctave: Number(octave), notehead: undefined };
+  });
+  const [, , , kick] = instruments;
+  const drum = (id: string, { chord = false, tie = '', grace = false } = {}) => {
+    const { displayStep, displayOctave } = instruments.find((item) => item.id === id) ?? { displayStep: 'C', displayOctave: 5 };
+    return `<note>${grace ? '<grace/>' : ''}${chord ? '<chord/>' : ''}<unpitched><display-step>${displayStep}</display-step><display-octave>${displayOctave}</display-octave></unpitched>${grace ? '' : '<duration>16</duration>'}${tie && `<tie type="${tie}"/>`}<instrument id="${id}"/><voice>1</voice><type>whole</type></note>`;
+  };
+  const drums = (...bars: string[]) => {
+    const definitions = instruments.map(({ id }) => `<score-instrument id="${id}"><instrument-name>${id}</instrument-name></score-instrument>`).join('');
+    return score(...bars).replace('<score-part id="P"/>', `<score-part id="P"><part-name>D</part-name>${definitions}</score-part>`);
+  };
+  const heard = (source: string) => [...source.matchAll(/<note>[\s\S]*?<\/note>/g)].map(([xml]) => (/<instrument id="(\w)/.exec(xml)?.[1] ?? 'R') + (xml.includes('<tie ') ? '~' : ''));
+
+  it('REQ-021 changePercussionInstrument: moves from its own place when the same drum sounds twice', () => {
+    const source = drums(drum('S', { grace: true }) + drum('S'));
+    const move = (direction: 1 | -1) => {
+      const { replacements } = perform(indexScore(source), at(1), 'written', { value: undefined, instrument: undefined }, { type: 'shift', unit: 'step', direction });
+      return heard(applyReplacements(source, replacements));
+    };
+    expect(move(1)).toEqual(['S', 'H']);
+    expect(move(-1)).toEqual(['S', 'X']);
+  });
+
+  it('REQ-021 changePercussionInstrument: follows the tie of the same drum, not of another on the same line', () => {
+    const source = drums(drum('S', { tie: 'start' }) + drum('X', { tie: 'start', chord: true }), drum('S', { tie: 'stop' }) + drum('X', { tie: 'stop', chord: true }));
+    if (!kick) throw new Error('no kick');
+    expect(heard(after(source, (index) => changePercussionInstrument(index, at(1), kick, instruments)))).toEqual(['S~', 'K~', 'S~', 'K~']);
+    expect(heard(after(source, (index) => deleteNote(index, at(1))))).toEqual(['S~', 'S~', 'X']);
+  });
+
+  it('REQ-021 changePercussionInstrument: rejects a drum that is in the chord of a tied note', () => {
+    const source = drums(drum('S', { tie: 'start' }), drum('S', { tie: 'stop' }) + drum('K', { chord: true }));
+    if (!kick) throw new Error('no kick');
+    expect(() => changePercussionInstrument(indexScore(source), at(0), kick, instruments)).toThrow('すでに');
+  });
+
+  it('REQ-022 changeDuration: rejects when the voice goes on behind a <forward>', () => {
+    const time = (name: string, duration: number) => `<${name}><duration>${duration}</duration></${name}>`;
+    const source = score(note('C', 4) + time('forward', 12) + time('backup', 12) + note('E', 4) + time('forward', 8));
+    expect(() => changeDuration(indexScore(source), at(0), half)).toThrow(EditRejection);
+  });
+
+  it('REQ-025 deleteNote: the selection stays in the voice after a last grace note', () => {
+    const source = score(note('C', 16) + note('B', 2, { front: '<grace/>' }) + '<backup><duration>16</duration></backup>' + note('D', 16, { voice: '2' }));
+    expect(deleteNote(indexScore(source), at(1)).selected).toEqual(at(0));
   });
 });

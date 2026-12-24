@@ -149,7 +149,9 @@ function neighbour({ placed, target }: NoteContext, instruments: readonly Percus
   const taken = placed
     .filter(isNote)
     .filter(({ index, onset }) => index !== target.index && onset === target.onset)
-    .map(({ note }) => note.instrument);
+    .map(({ note }) => note.instrument)
+    // The way up and down starts from its own place, also when it sounds twice, as in a flam.
+    .filter((id) => id !== target.note.instrument);
   const ordered = byPosition(instruments).filter(({ id }) => !taken.includes(id));
   if (!target.note.instrument) return ordered[0] ?? reject('打楽器が定義されていません。');
   const position = ordered.findIndex(({ id }) => id === target.note.instrument);
