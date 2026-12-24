@@ -67,6 +67,11 @@ describe('key changes', () => {
     expect([...svg.matchAll(/class="meterSig"/g)]).toHaveLength(4);
   });
 
+  it('REQ-003 openPreview: keeps the other parts when the first one writes its key again', () => {
+    const svg = draw(score([{ key: 2 }, { key: 2 }], [{ key: -1 }, {}]));
+    expect(drawnKeys(svg)).toEqual(['##', 'b', '-', '-']);
+  });
+
   it('needs no repair when every staff changes to the same key', () => {
     const changes = collectKeyChanges(score([{ key: 1 }, { key: 3 }], [{ key: 1 }, { key: 3 }]));
     expect(needsKeyRepair(changes)).toBe(false);

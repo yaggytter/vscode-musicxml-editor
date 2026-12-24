@@ -5,12 +5,14 @@ interface KeyChange {
   /** 1-based, counted through all parts. */
   readonly staff: number;
   readonly fifths: number;
+  /** The key was already in force and is only written again. */
+  readonly isRepeated?: boolean;
 }
 
 export interface KeyChanges {
   readonly staffCount: number;
   readonly measureCount: number;
-  /** Changes after the first measure. */
+  /** Keys written after the first measure. */
   readonly changes: readonly KeyChange[];
 }
 
@@ -66,8 +68,9 @@ export function collectKeyChanges(source: string): KeyChanges {
       let current: number | undefined;
       for (const change of partKeys) {
         if (change.staff !== undefined && change.staff !== staff) continue;
-        if (change.measureIndex > 0 && change.fifths !== current) {
-          found.push({ measureIndex: change.measureIndex, staff: staffCount + staff, fifths: change.fifths });
+        if (change.measureIndex > 0) {
+          const { fifths } = change;
+          found.push({ measureIndex: change.measureIndex, staff: staffCount + staff, fifths, ...(fifths === current && { isRepeated: true }) });
         }
         current = change.fifths;
       }
@@ -94,7 +97,7 @@ export function repairKeyChanges(mei: string, { changes, measureCount }: KeyChan
     .replace(/<scoreDef\b[^>]*?(?:\/>|>[\s\S]*?<\/scoreDef>)/g, removeKey);
   if ([...body.matchAll(/<measure\b/g)].length !== measureCount) return undefined;
 
-  const groups = groupByMeasure(changes);
+  const groups = groupByMeasure(changes.filter(({ isRepeated }) => !isRepeated));
   let measureIndex = -1;
   const repaired = body.replace(/<measure\b/g, (measure) => {
     measureIndex += 1;
