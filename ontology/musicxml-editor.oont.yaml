@@ -254,7 +254,7 @@ actionTypes:
     sideEffects:
       - ソースの必要な箇所だけが書き換わり、1回の「元に戻す」で戻せる。
       - 編集した箇所の表示が先に更新され、編集した音符が選ばれたままになる。
-      - 変えたあとの実音を、パートの音色で短く鳴らす。isNoteSoundOn が false のときは鳴らさない。
+      - 変えたあとの実音を、パートの音色で短く鳴らす。ソースが変わらず再生が続くときと、isNoteSoundOn が false のときは鳴らさない。
 
   changePercussionInstrument:
     displayName: 打楽器を切り替える
@@ -286,7 +286,7 @@ actionTypes:
     sideEffects:
       - ソースの必要な箇所だけが書き換わり、1回の「元に戻す」で戻せる。
       - 編集した箇所の表示が先に更新され、編集した音符が選ばれたままになる。
-      - 変えたあとの実音を、パートの音色で短く鳴らす。isNoteSoundOn が false のときは鳴らさない。
+      - 変えたあとの実音を、パートの音色で短く鳴らす。ソースが変わらず再生が続くときと、isNoteSoundOn が false のときは鳴らさない。
 
   changeDuration:
     displayName: 音価を変える
@@ -322,7 +322,7 @@ actionTypes:
     sideEffects:
       - ソースの必要な箇所だけが書き換わり、1回の「元に戻す」で戻せる。
       - 編集した箇所の表示が先に更新され、編集した音符が選ばれたままになる。
-      - 音符なら、その実音をパートの音色で短く鳴らす。isNoteSoundOn が false のときは鳴らさない。
+      - 音符なら、その実音をパートの音色で短く鳴らす。ソースが変わらず再生が続くときと、isNoteSoundOn が false のときは鳴らさない。
 
   enterNote:
     displayName: 音符を入力する
@@ -541,7 +541,7 @@ actionTypes:
     displayName: 再生が終わる
     description: 再生を続けられなくなったときに止まる。
     requirements: [REQ-030]
-    trigger: { kind: event, description: 楽譜の終わりまで鳴らしたとき、再生中にソースが変わったとき、音を出せなかったとき。 }
+    trigger: { kind: event, description: 楽譜の終わりまで鳴らしたとき、再生中にソースが変わったとき、プレビューが読み込み直されたとき、音を出せなかったとき。 }
     parameters:
       preview: { type: objectRef, objectType: ScorePreview, required: true }
     rules:
