@@ -13,10 +13,10 @@ MusicXML を楽譜としてプレビューし、楽譜上のキーボード操�
 | オントロジー | `ontology/musicxml-editor.oont.yaml` |
 | 要件一覧 | `ontology/requirements.md` |
 | 検査コマンド | `npm run ontology:check` |
-| トレースコマンド | `npm run ontology:trace`(`src` ができてから) |
-| テストの網羅の検査コマンド | `npm run ontology:coverage`(`src` ができてから) |
+| トレースコマンド | `npm run ontology:trace`(まだ実装していないアクションは警告になる) |
+| テストの網羅の検査コマンド | `npm run ontology:coverage`(まだ実装していないアクションは警告になる) |
 | コミットの検査コマンド | `npm run ontology:commits`(リモートがないため `main..HEAD`。作業ブランチで実行する) |
-| テストコマンド | 未定(最初の実装で決める) |
+| テストコマンド | `npm run typecheck && npm test`。拡張機能ホストや Webview の挙動を変えたら `npm run test:integration` も |
 | 追加の `x-` フィールド | なし |
 | 言語 | 表示名、説明、要件一覧は日本語。API 名は英語 |
 

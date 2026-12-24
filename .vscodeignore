@@ -1,0 +1,7 @@
+**
+!dist/**/*.js
+!dist/**/*.css
+!licenses/**
+!package.json
+!README.md
+!THIRD_PARTY_NOTICES.md

@@ -1,0 +1,16 @@
+html, body { height: 100%; }
+body { margin: 0; padding: 0; display: flex; flex-direction: column; background: var(--vscode-editor-background); color: var(--vscode-foreground); font: var(--vscode-font-size) var(--vscode-font-family); }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 4px 12px; border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-contrastBorder, transparent)); }
+.group { display: flex; gap: 2px; }
+button { min-width: 28px; padding: 3px 8px; border: 1px solid var(--vscode-contrastBorder, transparent); border-radius: 4px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+button:hover { background: var(--vscode-toolbar-hoverBackground); }
+button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+button[aria-pressed='true'] { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+#zoom-reset { min-width: 52px; }
+#status { color: var(--vscode-descriptionForeground); }
+#problem { padding: 6px 12px; border-bottom: 1px solid var(--vscode-inputValidation-warningBorder); background: var(--vscode-inputValidation-warningBackground); color: var(--vscode-inputValidation-warningForeground, inherit); }
+#viewport { flex: 1; overflow: auto; }
+#pages { box-sizing: border-box; min-width: 100%; width: max-content; padding: 20px; display: flex; flex-direction: column; align-items: center; gap: 20px; }
+/* Paper stays white in every theme, as printed music does. */
+.page { width: calc(840px * var(--zoom, 1)); aspect-ratio: 2100 / 2970; background: #fff; color: #000; box-shadow: 0 1px 6px rgb(0 0 0 / 35%); }
+.page > svg { display: block; width: 100%; height: 100%; }

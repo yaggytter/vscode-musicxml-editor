@@ -1,9 +1,63 @@
 {
   "name": "vscode-musicxml-editor",
-  "version": "0.0.0",
+  "displayName": "MusicXML Editor",
+  "version": "0.0.1",
   "private": true,
-  "description": "Preview and edit MusicXML scores in VS Code",
+  "description": "MusicXML を楽譜としてプレビューする(楽譜上の編集は開発中)",
+  "publisher": "yaggytter",
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "musicxml",
+    "score",
+    "sheet music",
+    "楽譜"
+  ],
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "main": "./dist/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "languages": [
+      {
+        "id": "xml",
+        "extensions": [
+          ".musicxml"
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "musicxmlEditor.openPreview",
+        "title": "楽譜プレビューを横に開く",
+        "category": "MusicXML",
+        "icon": "$(open-preview)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "musicxmlEditor.openPreview",
+          "when": "resourceExtname == .musicxml",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "musicxmlEditor.openPreview",
+          "when": "editorLangId == xml"
+        }
+      ]
+    }
+  },
   "scripts": {
+    "build": "node esbuild.mjs",
+    "typecheck": "tsc -p .",
+    "test": "vitest run src",
+    "test:integration": "npm run build && node test/integration/run.mjs",
     "ontology:check": "oont validate --strict ontology",
     "ontology:trace": "oont trace --strict ontology --code src",
     "ontology:coverage": "oont coverage --strict ontology --code src",
@@ -11,6 +65,15 @@
     "ontology:summary": "oont export summary ontology/musicxml-editor.oont.yaml"
   },
   "devDependencies": {
-    "@yaggytter/object-ontology-cli": "^0.10.1"
+    "@types/node": "^22.20.8",
+    "@types/vscode": "1.100",
+    "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "^4.1.1",
+    "@yaggytter/object-ontology-cli": "^0.10.1",
+    "esbuild": "^0.28.2",
+    "saxes": "^6.0.0",
+    "typescript": "^7.1.2",
+    "verovio": "^6.5.0",
+    "vitest": "^5.1.2"
   }
 }
