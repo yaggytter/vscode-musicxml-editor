@@ -3,6 +3,14 @@ export type SourceState = 'readable' | 'malformed' | 'unsupported';
 export type DisplayState = 'current' | 'updating' | 'stale';
 export type PitchView = 'written' | 'sounding';
 
+export interface EntryView {
+  readonly noteValue: string | undefined;
+  readonly dots: number;
+  readonly instrument: string | undefined;
+  /** The instruments of the selected part, from the top of the staff down. Empty for pitched parts. */
+  readonly instruments: readonly { readonly id: string; readonly name: string }[];
+}
+
 export interface SourceProblem {
   readonly message: string;
   /** 1-based, when the position is known. */
@@ -17,6 +25,13 @@ export interface PreviewState {
   readonly zoomPercent: number;
   readonly sourceState: SourceState | undefined;
   readonly problem: SourceProblem | undefined;
+  /** The display id of the selected note. */
+  readonly selected: string | undefined;
+  /** The selected note in words. */
+  readonly description: string;
+  readonly entry: EntryView;
+  /** Why the last edit was rejected. */
+  readonly rejection: string | undefined;
 }
 
 export const MIN_ZOOM_PERCENT = 25;
@@ -31,6 +46,10 @@ export function openPreviewState(): PreviewState {
     zoomPercent: DEFAULT_ZOOM_PERCENT,
     sourceState: undefined,
     problem: undefined,
+    selected: undefined,
+    description: '',
+    entry: { noteValue: undefined, dots: 0, instrument: undefined, instruments: [] },
+    rejection: undefined,
   };
 }
 

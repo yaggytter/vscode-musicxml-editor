@@ -1,6 +1,17 @@
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 
+/** Digits 7 to 1 choose these lengths. */
+const LENGTHS = [
+  ['whole', '1', '全音符'],
+  ['half', '1/2', '二分音符'],
+  ['quarter', '1/4', '四分音符'],
+  ['eighth', '1/8', '八分音符'],
+  ['16th', '1/16', '16分音符'],
+  ['32nd', '1/32', '32分音符'],
+  ['64th', '1/64', '64分音符'],
+] as const;
+
 export function previewHtml(webview: vscode.Webview, extensionUri: vscode.Uri): string {
   const asset = (name: string) => webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'dist', 'webview', name)).toString();
   const nonce = randomBytes(16).toString('base64');
@@ -35,10 +46,18 @@ export function previewHtml(webview: vscode.Webview, extensionUri: vscode.Uri): 
       <button id="written" type="button" aria-pressed="true" title="奏者が読む音で表示">記譜音</button>
       <button id="sounding" type="button" aria-pressed="false" title="実際に鳴る音で表示">実音</button>
     </div>
+    <div class="group" role="group" aria-label="音符の長さ">${LENGTHS.map(
+      ([name, label, title], index) => `
+      <button type="button" data-length="${name}" aria-pressed="false" title="${title} (${LENGTHS.length - index})">${label}</button>`,
+    ).join('')}
+      <button id="dot" type="button" aria-pressed="false" title="付点 (.)">付点</button>
+    </div>
+    <label id="instrument-field" hidden>打楽器 <select id="instrument" title="入力する打楽器 ([ と ])"></select></label>
     <span id="status" role="status"></span>
   </div>
+  <div class="selection"><span id="description" role="status">音符をクリックするか、矢印キーで選びます。</span> <span id="rejection" role="alert"></span></div>
   <div id="problem" role="alert" hidden></div>
-  <main id="viewport" tabindex="0"><div id="pages"></div></main>
+  <main id="viewport" tabindex="0" aria-label="楽譜"><div id="pages"></div></main>
   <script nonce="${nonce}" src="${asset('main.js')}"></script>
 </body>
 </html>`;

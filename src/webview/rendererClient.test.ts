@@ -39,7 +39,7 @@ beforeEach(() => {
   FakeWorker.all = [];
   vi.stubGlobal('Worker', FakeWorker);
   results = [];
-  client = new RendererClient('blob:x', { onLoaded: (result) => results.push(result), onPage: () => undefined });
+  client = new RendererClient('blob:x', { onLoaded: (result) => results.push(result), onPage: () => undefined, onLocated: () => undefined });
 });
 afterEach(() => vi.unstubAllGlobals());
 

@@ -1,6 +1,8 @@
-import type { LoadRequest, LoadResult } from '../preview/messages';
+import type { ExcerptRequest, LoadRequest, LoadResult } from '../preview/messages';
+import { excerptOf } from './excerpt';
 import { inspectSource } from './inspectSource';
 import { collectKeyChanges, needsKeyRepair, repairKeyChanges } from './keyChanges';
+import { withDisplayIds } from './noteAddress';
 import { toSoundingPitch } from './soundingPitch';
 
 /** The part of the Verovio toolkit that the preview uses. */
@@ -10,6 +12,7 @@ export interface EngravingToolkit {
   getMEI(options: object): string;
   getPageCount(): number;
   renderToSVG(pageNumber: number): string;
+  getPageWithElement(id: string): number;
 }
 
 /** Page size in tenths of a millimetre: the width of A4, growing in height with the score. */
@@ -31,19 +34,21 @@ function expandMultipleRests(source: string): string {
   return partCount > 1 ? source.replace(/<multiple-rest\b[^>]*>[^<]*<\/multiple-rest>/g, '') : source;
 }
 
+type Score = Pick<LoadRequest, 'source' | 'pitchView' | 'firstMeasure'>;
+
 /** Keeps the last score that could be read, so that a broken source does not blank the preview. */
 export class ScoreRenderer {
-  private shown: Pick<LoadRequest, 'source' | 'pitchView'> | undefined;
+  private shown: Score | undefined;
 
-  constructor(private readonly toolkit: EngravingToolkit) {
-    toolkit.setOptions(ENGRAVING_OPTIONS);
+  constructor(private readonly toolkit: EngravingToolkit, options: object = {}) {
+    toolkit.setOptions({ ...ENGRAVING_OPTIONS, ...options });
   }
 
   // Ontology: actionTypes.refreshPreview (REQ-001, NFR-003)
-  load({ revision, source, pitchView }: LoadRequest): LoadResult {
+  load({ revision, source, pitchView, firstMeasure }: LoadRequest): LoadResult {
     const inspection = inspectSource(source);
     if (inspection.sourceState === 'readable') {
-      if (this.engrave({ source, pitchView })) {
+      if (this.engrave({ source, pitchView, firstMeasure })) {
         return { revision, sourceState: 'readable', pageCount: this.pageCount };
       }
       if (this.shown) this.engrave({ ...this.shown, pitchView });
@@ -62,12 +67,17 @@ export class ScoreRenderer {
     return this.toolkit.renderToSVG(pageNumber);
   }
 
+  /** The page that shows a note, or 0. */
+  pageOf(noteId: string): number {
+    return this.shown ? this.toolkit.getPageWithElement(noteId) : 0;
+  }
+
   private get pageCount(): number {
     return this.shown ? this.toolkit.getPageCount() : 0;
   }
 
-  private engrave(score: Pick<LoadRequest, 'source' | 'pitchView'>): boolean {
-    const source = expandMultipleRests(score.source);
+  private engrave(score: Score): boolean {
+    const source = expandMultipleRests(withDisplayIds(score.source, score.firstMeasure));
     const data = score.pitchView === 'sounding' ? toSoundingPitch(source) : source;
     if (!this.loadAs('musicxml', data)) return false;
     this.correctKeys(data);
@@ -86,5 +96,24 @@ export class ScoreRenderer {
     if (!needsKeyRepair(keys)) return;
     const mei = repairKeyChanges(this.toolkit.getMEI({}), keys);
     if (mei !== undefined && !this.loadAs('mei', mei)) this.loadAs('musicxml', data);
+  }
+}
+
+/** Line breaks come from the page being replaced, and its last line is as wide as the others. */
+const EXCERPT_OPTIONS = { breaks: 'encoded', minLastJustification: 0 } as const;
+
+/** Draws single pages of a changed score, while the whole score loads elsewhere. */
+export class ExcerptRenderer {
+  private readonly renderer: ScoreRenderer;
+
+  constructor(toolkit: EngravingToolkit) {
+    this.renderer = new ScoreRenderer(toolkit, EXCERPT_OPTIONS);
+  }
+
+  // Ontology: actionTypes.refreshPreview (NFR-004)
+  render({ revision, source, pitchView, layout }: ExcerptRequest): string | undefined {
+    const excerpt = excerptOf(source, layout);
+    const { sourceState } = this.renderer.load({ revision, source: excerpt, pitchView, firstMeasure: layout.systemStarts[0] ?? 0 });
+    return sourceState === 'readable' ? this.renderer.renderPage(1) : undefined;
   }
 }

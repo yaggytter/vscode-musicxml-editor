@@ -3,6 +3,7 @@ import type { LoadRequest, LoadResult, WebviewToWorker, WorkerToWebview } from '
 interface Handlers {
   readonly onLoaded: (result: LoadResult) => void;
   readonly onPage: (pageNumber: number, svg: string) => void;
+  readonly onLocated: (noteId: string, pageNumber: number) => void;
 }
 
 interface Crash {
@@ -45,6 +46,10 @@ export class RendererClient {
     if (this.isReady && this.shown && !this.crash) this.send({ type: 'page', pageNumber });
   }
 
+  locate(noteId: string): void {
+    if (this.isReady && this.shown && !this.crash) this.send({ type: 'locate', noteId });
+  }
+
   private start(): void {
     this.worker?.terminate();
     this.isReady = false;
@@ -80,6 +85,9 @@ export class RendererClient {
         break;
       case 'page':
         this.handlers.onPage(message.pageNumber, message.svg);
+        break;
+      case 'located':
+        this.handlers.onLocated(message.noteId, message.pageNumber);
         break;
       case 'loadFailed':
         this.loadCrashed(message.message);

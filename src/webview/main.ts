@@ -1,7 +1,8 @@
+import { type Intent, intentOf } from '../edit/intents';
+import type { NoteValueName } from '../edit/noteValue';
 import type { HostToWebview, WebviewToHost } from '../preview/messages';
-import type { PreviewState } from '../preview/previewState';
-import { PageList } from './pageList';
-import { RendererClient } from './rendererClient';
+import type { EntryView, PreviewState } from '../preview/previewState';
+import { ScoreView } from './scoreView';
 
 declare function acquireVsCodeApi(): { postMessage(message: WebviewToHost): void };
 
@@ -19,6 +20,13 @@ const status = byId('status');
 const problem = byId('problem');
 const zoomReset = byId('zoom-reset');
 const pitchButtons = [byId('written'), byId('sounding')];
+const description = byId('description');
+const rejection = byId('rejection');
+const dot = byId('dot');
+const lengthButtons = [...document.querySelectorAll<HTMLElement>('[data-length]')];
+const instrumentField = byId('instrument-field');
+const instrumentSelect = byId('instrument') as HTMLSelectElement;
+const HINT = description.textContent ?? '';
 
 let zoomPercent = 100;
 
@@ -49,6 +57,43 @@ function showState(state: PreviewState): void {
   const isKept = pagesElement.childElementCount > 0 ? ' 直前の楽譜を表示しています。' : '';
   problem.hidden = !state.problem;
   problem.textContent = state.problem ? `${place}${state.problem.message}${isKept}` : '';
+  description.textContent = state.description || HINT;
+  rejection.textContent = state.rejection ?? '';
+  showEntry(state.entry);
+}
+
+function showEntry({ noteValue, dots, instrument, instruments }: EntryView): void {
+  for (const button of lengthButtons) button.setAttribute('aria-pressed', String(button.dataset.length === noteValue));
+  dot.setAttribute('aria-pressed', String(dots > 0));
+  instrumentField.hidden = instruments.length === 0;
+  const isSame = instruments.length === instrumentSelect.options.length && instruments.every(({ id }, index) => instrumentSelect.options[index]?.value === id);
+  if (!isSame) instrumentSelect.replaceChildren(...instruments.map(({ id, name }) => new Option(name, id)));
+  instrumentSelect.value = instrument ?? '';
+}
+
+function sendIntent(intent: Intent): void {
+  vscode.postMessage({ type: 'intent', intent });
+}
+
+/** The keyboard edits the selected note. Keys without a meaning here go on to VS Code. */
+function bindEditing(): void {
+  viewport.addEventListener('keydown', (event) => {
+    if (event.isComposing) return;
+    const intent = intentOf(event);
+    if (!intent) return;
+    event.preventDefault();
+    event.stopPropagation();
+    sendIntent(intent);
+  });
+  const fromToolbar = (intent: Intent) => {
+    sendIntent(intent);
+    viewport.focus();
+  };
+  for (const button of lengthButtons) {
+    button.addEventListener('click', () => fromToolbar({ type: 'length', name: button.dataset.length as NoteValueName }));
+  }
+  dot.addEventListener('click', () => fromToolbar({ type: 'dot' }));
+  instrumentSelect.addEventListener('change', () => fromToolbar({ type: 'instrument', id: instrumentSelect.value }));
 }
 
 function bindToolbar(): void {
@@ -64,17 +109,21 @@ function bindToolbar(): void {
 
 async function start(): Promise<void> {
   bindToolbar();
-  const client = new RendererClient(await createWorkerUrl(), {
-    onLoaded: (result) => {
-      pages.reset(result.pageCount);
-      vscode.postMessage({ type: 'loaded', ...result });
-    },
-    onPage: (pageNumber, svg) => pages.show(pageNumber, svg),
-  });
-  const pages = new PageList(pagesElement, viewport, (pageNumber) => client.requestPage(pageNumber));
+  bindEditing();
+  const view = new ScoreView(await createWorkerUrl(), pagesElement, viewport, (message) => vscode.postMessage(message));
   window.addEventListener('message', ({ data }: MessageEvent<HostToWebview>) => {
-    if (data.type === 'state') showState(data.state);
-    else client.load(data);
+    switch (data.type) {
+      case 'state':
+        showState(data.state);
+        view.select(data.state.selected);
+        break;
+      case 'load':
+        view.load(data);
+        break;
+      case 'edit':
+        view.edit(data);
+        break;
+    }
   });
   vscode.postMessage({ type: 'ready' });
 }

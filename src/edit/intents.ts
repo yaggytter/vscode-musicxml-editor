@@ -27,7 +27,7 @@ export interface KeyPress {
 }
 
 const LENGTH_KEYS: readonly NoteValueName[] = ['64th', '32nd', '16th', 'eighth', 'quarter', 'half', 'whole'];
-const PLAIN_KEYS: Readonly<Record<string, Intent>> = {
+const PLAIN_KEYS: ReadonlyMap<string, Intent> = new Map(Object.entries<Intent>({
   '.': { type: 'dot' },
   Delete: { type: 'delete' },
   Backspace: { type: 'delete' },
@@ -35,12 +35,12 @@ const PLAIN_KEYS: Readonly<Record<string, Intent>> = {
   ']': { type: 'cycleInstrument', direction: 1 },
   Enter: { type: 'enterInstrument' },
   '-': { type: 'accidental', alter: -1 },
-};
+}));
 /** Some keyboard layouts need Shift for these. */
-const ANY_SHIFT_KEYS: Readonly<Record<string, Intent>> = {
+const ANY_SHIFT_KEYS: ReadonlyMap<string, Intent> = new Map(Object.entries<Intent>({
   '+': { type: 'accidental', alter: 1 },
   '=': { type: 'accidental', alter: 0 },
-};
+}));
 
 /** The key bindings of the score. Undefined leaves the key to VS Code. */
 export function intentOf({ key, code, shiftKey, altKey, ctrlKey, metaKey }: KeyPress): Intent | undefined {
@@ -61,9 +61,10 @@ export function intentOf({ key, code, shiftKey, altKey, ctrlKey, metaKey }: KeyP
   if (isCommand) return undefined;
   const letter = /^[a-gA-G]$/.test(key) ? key.toUpperCase() : undefined;
   if (letter) return { type: shiftKey ? 'addLetter' : 'letter', step: letter };
-  if (ANY_SHIFT_KEYS[key]) return ANY_SHIFT_KEYS[key];
+  const sign = ANY_SHIFT_KEYS.get(key);
+  if (sign) return sign;
   if (shiftKey) return key === 'Enter' ? { type: 'addInstrument' } : undefined;
   const length = /^(?:Digit|Numpad)([1-7])$/.exec(code)?.[1];
   const name = length && LENGTH_KEYS[Number(length) - 1];
-  return name ? { type: 'length', name } : PLAIN_KEYS[key];
+  return name ? { type: 'length', name } : PLAIN_KEYS.get(key);
 }
