@@ -22,6 +22,6 @@ MusicXML を楽譜としてプレビューし、楽譜上のキーボード操�
 
 要件 ID の範囲:`REQ-001`〜 プレビュー、`REQ-010`〜 選択と同期、`REQ-020`〜 楽譜上の編集、`REQ-030`〜 再生と音、`NFR-001`〜 横断的な要件。
 
-設計の記録は `docs/design/` に置きます。
+設計の記録は `docs/design/` に置きます。リリースは `docs/release.md` の手順で行います。
 
 @ontology/musicxml-editor.oont.yaml
