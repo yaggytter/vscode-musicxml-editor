@@ -84,4 +84,20 @@ describe('key changes', () => {
       ],
     });
   });
+
+  it('REQ-003 openPreview: shows every bar when parts have multi-measure rests', () => {
+    const rest = '<attributes><measure-style><multiple-rest>3</multiple-rest></measure-style></attributes>';
+    const source = score([{ key: 0 }, {}, {}, { key: -1 }], [{ key: 0 }, {}, {}, { key: -3 }]);
+    const svg = draw(source.replace(NOTE, `${rest}${NOTE}`));
+    expect([...svg.matchAll(/class="note"/g)]).toHaveLength(8);
+    expect(drawnKeys(svg).slice(-2)).toEqual(['b', 'bbb']);
+  });
+
+  it('REQ-003 openPreview: reads a key after <backup> as the start of the bar', () => {
+    const source = score([{ key: 0 }, {}, {}]).replace(
+      '<measure number="2"><attributes></attributes>' + NOTE,
+      `<measure number="2">${NOTE}<backup><duration>4</duration></backup><attributes>${key(2)}</attributes>${NOTE}`,
+    );
+    expect(collectKeyChanges(source).changes).toEqual([{ measureIndex: 1, staff: 1, fifths: 2 }]);
+  });
 });

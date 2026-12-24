@@ -22,6 +22,15 @@ export const ENGRAVING_OPTIONS = {
   svgViewBox: true,
 } as const;
 
+/**
+ * Verovio merges the bars of a multi-measure rest for all parts, even when another part plays there.
+ * Scores of several parts show each bar instead. A single part keeps its multi-measure rests.
+ */
+function expandMultipleRests(source: string): string {
+  const partCount = [...source.matchAll(/<score-part\s/g)].length;
+  return partCount > 1 ? source.replace(/<multiple-rest\b[^>]*>[^<]*<\/multiple-rest>/g, '') : source;
+}
+
 /** Keeps the last score that could be read, so that a broken source does not blank the preview. */
 export class ScoreRenderer {
   private shown: Pick<LoadRequest, 'source' | 'pitchView'> | undefined;
@@ -37,7 +46,7 @@ export class ScoreRenderer {
       if (this.engrave({ source, pitchView })) {
         return { revision, sourceState: 'readable', pageCount: this.pageCount };
       }
-      this.restore();
+      if (this.shown) this.engrave({ ...this.shown, pitchView });
       return {
         revision,
         sourceState: 'unsupported',
@@ -58,7 +67,8 @@ export class ScoreRenderer {
   }
 
   private engrave(score: Pick<LoadRequest, 'source' | 'pitchView'>): boolean {
-    const data = score.pitchView === 'sounding' ? toSoundingPitch(score.source) : score.source;
+    const source = expandMultipleRests(score.source);
+    const data = score.pitchView === 'sounding' ? toSoundingPitch(source) : source;
     if (!this.loadAs('musicxml', data)) return false;
     this.correctKeys(data);
     this.shown = score;
@@ -76,9 +86,5 @@ export class ScoreRenderer {
     if (!needsKeyRepair(keys)) return;
     const mei = repairKeyChanges(this.toolkit.getMEI({}), keys);
     if (mei !== undefined && !this.loadAs('mei', mei)) this.loadAs('musicxml', data);
-  }
-
-  private restore(): void {
-    if (this.shown) this.engrave(this.shown);
   }
 }

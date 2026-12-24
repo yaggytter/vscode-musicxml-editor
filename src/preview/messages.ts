@@ -32,4 +32,5 @@ export type WorkerToWebview =
   | { readonly type: 'ready' }
   | ({ readonly type: 'loaded' } & LoadResult)
   | { readonly type: 'page'; readonly pageNumber: number; readonly svg: string }
-  | { readonly type: 'failed'; readonly message: string };
+  | { readonly type: 'loadFailed'; readonly message: string }
+  | { readonly type: 'pageFailed'; readonly message: string };

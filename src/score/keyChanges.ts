@@ -22,7 +22,10 @@ export function collectKeyChanges(source: string): KeyChanges {
   let measureCount = 0;
   let partStaves = 1;
   let measureIndex = -1;
-  let hasNotes = false;
+  /** Position in the measure, in divisions. */
+  let position = 0;
+  let duration = 0;
+  let isChordNote = false;
   let keyStaff: number | undefined;
   let partKeys: { measureIndex: number; staff: number | undefined; fifths: number }[] = [];
   let text = '';
@@ -35,20 +38,28 @@ export function collectKeyChanges(source: string): KeyChanges {
       partKeys = [];
     } else if (name === 'measure') {
       measureIndex += 1;
-      hasNotes = false;
+      position = 0;
     } else if (name === 'note') {
-      hasNotes = true;
+      duration = 0;
+      isChordNote = false;
+    } else if (name === 'chord') {
+      isChordNote = true;
     } else if (name === 'key') {
       keyStaff = attributes.number ? Number(attributes.number) : undefined;
     }
   });
-  parser.on('text', (chunk) => {
+  const addText = (chunk: string) => {
     text += chunk;
-  });
+  };
+  parser.on('text', addText);
+  parser.on('cdata', addText);
   parser.on('closetag', ({ name }) => {
     if (name === 'staves') partStaves = Math.max(partStaves, Number(text) || 1);
-    // A key written after the notes of a measure announces the next one.
-    if (name === 'fifths') partKeys.push({ measureIndex: measureIndex + (hasNotes ? 1 : 0), staff: keyStaff, fifths: Number(text) });
+    if (name === 'duration') duration = Number(text) || 0;
+    if ((name === 'note' && !isChordNote) || name === 'forward') position += duration;
+    if (name === 'backup') position -= duration;
+    // Only bar lines can take a new key here, so a change inside a measure is drawn at the next one.
+    if (name === 'fifths') partKeys.push({ measureIndex: measureIndex + (position > 0 ? 1 : 0), staff: keyStaff, fifths: Number(text) });
     if (name !== 'part') return;
     measureCount = Math.max(measureCount, measureIndex + 1);
     for (let staff = 1; staff <= partStaves; staff += 1) {

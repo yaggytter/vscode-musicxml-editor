@@ -10,16 +10,12 @@ import {
 
 interface Element {
   readonly name: string;
-  readonly contentStart: number;
-  /** Text and range of the direct children seen so far. */
-  readonly children: Map<string, Leaf>;
-  text: string;
-}
-
-interface Leaf {
+  readonly number: string | undefined;
+  /** Range of the content, without the element's own tags. */
   readonly start: number;
-  readonly end: number;
-  readonly text: string;
+  end: number;
+  text: string;
+  readonly children: Element[];
 }
 
 interface Patch {
@@ -27,6 +23,21 @@ interface Patch {
   readonly end: number;
   readonly text: string;
 }
+
+interface StaffPitch {
+  readonly declared: Transposition;
+  readonly effective: Transposition;
+  readonly writtenFifths: number;
+}
+
+/** Pitch settings by staff number. ALL_STAVES holds those that name no staff. */
+type PartPitch = ReadonlyMap<string, StaffPitch>;
+
+const ALL_STAVES = '';
+const START: StaffPitch = { declared: NO_TRANSPOSITION, effective: NO_TRANSPOSITION, writtenFifths: 0 };
+
+/** Elements handled as a whole when they close. They are not kept in their parents, to save memory. */
+const UNITS = new Set(['attributes', 'note', 'harmony']);
 
 const ACCIDENTALS = new Map([
   [-2, 'flat-flat'],
@@ -44,79 +55,56 @@ const ACCIDENTALS = new Map([
  */
 // Ontology: actionTypes.changePitchView (REQ-004)
 export function toSoundingPitch(source: string): string {
-  return applyPatches(source, collectPatches(source));
-}
-
-function collectPatches(source: string): readonly Patch[] {
   const parser = new SaxesParser();
   const patches: Patch[] = [];
   const stack: Element[] = [];
-  let part = startOfPart();
+  let part: PartPitch = new Map();
 
-  parser.on('opentag', (tag) => {
-    if (tag.name === 'part') part = startOfPart();
-    stack.push({ name: tag.name, contentStart: parser.position, children: new Map(), text: '' });
-  });
-  parser.on('text', (text) => {
+  const addText = (text: string) => {
     const current = stack.at(-1);
     if (current) current.text += text;
+  };
+  parser.on('text', addText);
+  parser.on('cdata', addText);
+  parser.on('opentag', ({ name, attributes }) => {
+    if (name === 'part') part = new Map();
+    const start = parser.position;
+    stack.push({ name, number: attributes.number, start, end: start, text: '', children: [] });
   });
-  parser.on('closetag', (tag) => {
+  parser.on('closetag', ({ isSelfClosing }) => {
     const element = stack.pop();
-    if (!element || tag.isSelfClosing) return;
-    const leaf: Leaf = {
-      start: element.contentStart,
-      end: source.lastIndexOf('</', parser.position - 1),
-      text: element.text.trim(),
-    };
-    const parent = stack.at(-1);
-    parent?.children.set(element.name, leaf);
+    if (!element) return;
+    if (!isSelfClosing) element.end = source.lastIndexOf('</', parser.position - 1);
 
-    switch (element.name) {
-      case 'key':
-        // <transpose> comes after <key>, so the key is only read here.
-        parent?.children.set('fifths', element.children.get('fifths') ?? leaf);
-        break;
-      case 'transpose':
-        part = { ...part, declared: readTransposition(element) };
-        break;
-      case 'attributes': {
-        const change = changeKey(element, part);
-        part = change.part;
-        patches.push(...change.patches);
-        break;
+    if (element.name === 'attributes') {
+      const change = changeAttributes(element, part);
+      part = change.part;
+      patches.push(...change.patches);
+    } else if (element.name === 'note' || element.name === 'harmony') {
+      const { effective } = pitchOf(part, child(element, 'staff')?.text.trim() ?? '1');
+      if (effective !== NO_TRANSPOSITION) {
+        patches.push(...(element.name === 'note' ? moveNote(element, effective) : moveHarmony(element, effective)));
       }
-      case 'pitch':
-        patches.push(...movePitch(element, leaf, part.effective));
-        break;
-      case 'root':
-      case 'bass':
-        patches.push(...moveChordName(element, leaf, part.effective));
-        break;
-      case 'note':
-        patches.push(...moveAccidental(element, source, part.effective));
-        break;
+    } else if (stack.some(({ name }) => UNITS.has(name))) {
+      stack.at(-1)?.children.push(element);
     }
   });
   parser.write(source).close();
-  return patches;
+  return applyPatches(source, patches);
 }
 
-interface PartPitch {
-  readonly declared: Transposition;
-  readonly effective: Transposition;
-  readonly writtenFifths: number | undefined;
-}
-
-function startOfPart(): PartPitch {
-  return { declared: NO_TRANSPOSITION, effective: NO_TRANSPOSITION, writtenFifths: undefined };
+function child(element: Element, name: string): Element | undefined {
+  return element.children.find((candidate) => candidate.name === name);
 }
 
 function numberOf(element: Element, name: string): number | undefined {
-  const text = element.children.get(name)?.text;
-  if (!text) return undefined;
-  const value = Number(text);
+  const text = child(element, name)?.text.trim();
+  const value = text ? Number(text) : Number.NaN;
   return Number.isFinite(value) ? value : undefined;
+}
+
+function pitchOf(part: PartPitch, staff: string): StaffPitch {
+  return part.get(staff) ?? part.get(ALL_STAVES) ?? START;
 }
 
 function readTransposition(element: Element): Transposition {
@@ -126,59 +114,84 @@ function readTransposition(element: Element): Transposition {
   return { diatonic: diatonic + octaves * 7, chromatic: chromatic + octaves * 12 };
 }
 
-function changeKey(attributes: Element, part: PartPitch): { part: PartPitch; patches: readonly Patch[] } {
-  const fifthsLeaf = attributes.children.get('fifths');
-  const hasTranspose = attributes.children.has('transpose');
-  if (!fifthsLeaf && !hasTranspose) return { part, patches: [] };
+function changeAttributes(attributes: Element, part: PartPitch): { part: PartPitch; patches: readonly Patch[] } {
+  const keys = attributes.children.filter(({ name }) => name === 'key');
+  const transposes = attributes.children.filter(({ name }) => name === 'transpose');
+  if (keys.length === 0 && transposes.length === 0) return { part, patches: [] };
 
-  const writtenFifths = fifthsLeaf ? numberOf(attributes, 'fifths') : part.writtenFifths;
-  const wanted = forSoundingView(part.declared);
-  if (writtenFifths === undefined) return { part: { ...part, effective: wanted, writtenFifths }, patches: [] };
-
-  const key = transposeKey(writtenFifths, wanted);
-  const next = { ...part, effective: key.transposition, writtenFifths };
-  if (fifthsLeaf) return { part: next, patches: [{ ...fifthsLeaf, text: String(key.fifths) }] };
-
-  // The instrument changed without a new written key: the sounding key still changes.
-  const start = attributes.children.get('divisions')?.end;
-  const at = start === undefined ? attributes.contentStart : start + '</divisions>'.length;
-  return { part: next, patches: [{ start: at, end: at, text: `<key><fifths>${key.fifths}</fifths></key>` }] };
+  const next = new Map(part);
+  const change = (number: string | undefined, values: Partial<StaffPitch>) => {
+    // A setting without a staff number replaces those of every staff.
+    const staves = number === undefined ? new Set([ALL_STAVES, ...next.keys()]) : [number];
+    for (const staff of staves) next.set(staff, { ...pitchOf(next, staff), ...values });
+  };
+  for (const transpose of transposes) change(transpose.number, { declared: readTransposition(transpose) });
+  for (const key of keys) {
+    const fifths = numberOf(key, 'fifths');
+    if (fifths !== undefined) change(key.number, { writtenFifths: fifths });
+  }
+  const isKeyMissing = keys.length === 0;
+  let insertedKeys = '';
+  for (const [staff, pitch] of next) {
+    const key = transposeKey(pitch.writtenFifths, forSoundingView(pitch.declared));
+    const hasMoved = key.transposition.chromatic !== pitchOf(part, staff).effective.chromatic;
+    next.set(staff, { ...pitch, effective: key.transposition });
+    // Without a written key, the sounding key still differs from it.
+    if (isKeyMissing && hasMoved) {
+      insertedKeys += `<key${staff === ALL_STAVES ? '' : ` number="${staff}"`}><fifths>${key.fifths}</fifths></key>`;
+    }
+  }
+  return { part: next, patches: [...moveKeys(keys, next), ...insertAfterDivisions(attributes, insertedKeys)] };
 }
 
-function movePitch(element: Element, content: Leaf, by: Transposition): readonly Patch[] {
-  const octave = numberOf(element, 'octave');
-  const step = element.children.get('step')?.text;
-  if (by === NO_TRANSPOSITION || !step || octave === undefined) return [];
-  const moved = transposePitch({ step, alter: numberOf(element, 'alter') ?? 0, octave }, by);
+function moveKeys(keys: readonly Element[], part: PartPitch): readonly Patch[] {
+  return keys.flatMap((key) => {
+    const fifths = numberOf(key, 'fifths');
+    const { declared } = pitchOf(part, key.number ?? '1');
+    const by = forSoundingView(declared);
+    if (fifths === undefined || by === NO_TRANSPOSITION) return [];
+    // Also drops <cancel>, which names the written key before this one.
+    return [{ start: key.start, end: key.end, text: `<fifths>${transposeKey(fifths, by).fifths}</fifths>` }];
+  });
+}
+
+function insertAfterDivisions(attributes: Element, text: string): readonly Patch[] {
+  if (!text) return [];
+  const divisions = child(attributes, 'divisions');
+  const at = divisions ? divisions.end + '</divisions>'.length : attributes.start;
+  return [{ start: at, end: at, text }];
+}
+
+function moveNote(note: Element, by: Transposition): readonly Patch[] {
+  const pitch = child(note, 'pitch');
+  const step = pitch && child(pitch, 'step')?.text.trim();
+  const octave = pitch && numberOf(pitch, 'octave');
+  if (!pitch || !step || octave === undefined) return [];
+  const moved = transposePitch({ step, alter: numberOf(pitch, 'alter') ?? 0, octave }, by);
   const text = `<step>${moved.step}</step>${alterElement('alter', moved.alter)}<octave>${moved.octave}</octave>`;
-  return [{ start: content.start, end: content.end, text }];
+
+  // The key moves with the notes, so an accidental stays where it is and only its name changes.
+  const accidental = child(note, 'accidental');
+  const name = ACCIDENTALS.get(moved.alter);
+  return [
+    { start: pitch.start, end: pitch.end, text },
+    ...(accidental && name ? [{ start: accidental.start, end: accidental.end, text: name }] : []),
+  ];
 }
 
-function moveChordName(element: Element, content: Leaf, by: Transposition): readonly Patch[] {
-  const prefix = element.name;
-  const step = element.children.get(`${prefix}-step`)?.text;
-  if (by === NO_TRANSPOSITION || !step) return [];
-  const moved = transposePitch({ step, alter: numberOf(element, `${prefix}-alter`) ?? 0, octave: 0 }, by);
-  const text = `<${prefix}-step>${moved.step}</${prefix}-step>${alterElement(`${prefix}-alter`, moved.alter)}`;
-  return [{ start: content.start, end: content.end, text }];
+function moveHarmony(harmony: Element, by: Transposition): readonly Patch[] {
+  return harmony.children.flatMap((element) => {
+    const prefix = element.name;
+    const step = child(element, `${prefix}-step`)?.text.trim();
+    if ((prefix !== 'root' && prefix !== 'bass') || !step) return [];
+    const moved = transposePitch({ step, alter: numberOf(element, `${prefix}-alter`) ?? 0, octave: 0 }, by);
+    const text = `<${prefix}-step>${moved.step}</${prefix}-step>${alterElement(`${prefix}-alter`, moved.alter)}`;
+    return [{ start: element.start, end: element.end, text }];
+  });
 }
 
 function alterElement(name: string, alter: number): string {
   return alter === 0 ? '' : `<${name}>${alter}</${name}>`;
-}
-
-/** The key moves with the notes, so an accidental stays where it is and only its name changes. */
-function moveAccidental(note: Element, source: string, by: Transposition): readonly Patch[] {
-  const accidental = note.children.get('accidental');
-  const pitch = note.children.get('pitch');
-  if (by === NO_TRANSPOSITION || !accidental || !pitch) return [];
-  const xml = source.slice(pitch.start, pitch.end);
-  const step = /<step[^>]*>\s*([A-G])/.exec(xml)?.[1];
-  const octave = /<octave[^>]*>\s*(\d+)/.exec(xml)?.[1];
-  if (!step || !octave) return [];
-  const alter = Number(/<alter[^>]*>\s*([-+.\d]+)/.exec(xml)?.[1] ?? 0);
-  const name = ACCIDENTALS.get(transposePitch({ step, alter, octave: Number(octave) }, by).alter);
-  return name ? [{ start: accidental.start, end: accidental.end, text: name }] : [];
 }
 
 function applyPatches(source: string, patches: readonly Patch[]): string {

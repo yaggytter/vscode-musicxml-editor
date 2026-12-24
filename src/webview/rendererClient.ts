@@ -5,12 +5,23 @@ interface Handlers {
   readonly onPage: (pageNumber: number, svg: string) => void;
 }
 
+interface Crash {
+  readonly revision: number;
+  readonly message: string;
+}
+
 /** Runs the engraving off the UI thread. While one load runs, only the newest waiting load is kept. */
+// Ontology: actionTypes.refreshPreview (REQ-001)
 export class RendererClient {
   private worker: Worker | undefined;
   private isReady = false;
   private running: LoadRequest | undefined;
   private waiting: LoadRequest | undefined;
+  /** The score on display, to draw it again after a crash. */
+  private shown: LoadRequest | undefined;
+  private shownPageCount = 0;
+  /** The load that crashed the engine, reported once the score before it is back. */
+  private crash: Crash | undefined;
   /** Set when the engine could not even start. */
   private startError: string | undefined;
 
@@ -22,20 +33,30 @@ export class RendererClient {
   }
 
   load(request: LoadRequest): void {
+    if (this.startError !== undefined) {
+      this.report({ revision: request.revision, message: this.startError }, 0);
+      return;
+    }
     this.waiting = request;
-    if (this.startError === undefined) this.next();
-    else this.fail(this.startError);
+    this.next();
   }
 
   requestPage(pageNumber: number): void {
-    if (this.isReady) this.send({ type: 'page', pageNumber });
+    if (this.isReady && this.shown && !this.crash) this.send({ type: 'page', pageNumber });
   }
 
   private start(): void {
+    this.worker?.terminate();
     this.isReady = false;
-    this.worker = new Worker(this.workerUrl);
-    this.worker.onmessage = ({ data }: MessageEvent<WorkerToWebview>) => this.receive(data);
-    this.worker.onerror = (event) => this.fail(event.message);
+    const worker = new Worker(this.workerUrl);
+    this.worker = worker;
+    // Messages of a worker that was replaced can still be on their way.
+    worker.onmessage = ({ data }: MessageEvent<WorkerToWebview>) => {
+      if (worker === this.worker) this.receive(data);
+    };
+    worker.onerror = ({ message }) => {
+      if (worker === this.worker) this.loadCrashed(message);
+    };
   }
 
   private next(): void {
@@ -55,34 +76,73 @@ export class RendererClient {
         this.isReady = true;
         break;
       case 'loaded':
-        this.running = undefined;
-        this.handlers.onLoaded(message);
+        this.loaded(message);
         break;
       case 'page':
         this.handlers.onPage(message.pageNumber, message.svg);
         break;
-      case 'failed':
-        this.fail(message.message);
+      case 'loadFailed':
+        this.loadCrashed(message.message);
+        break;
+      case 'pageFailed':
+        this.pageCrashed(message.message);
         break;
     }
     this.next();
   }
 
-  /** The engine cannot be trusted after a crash, so it starts again without the score that broke it. */
-  private fail(message: string): void {
-    const wasStarted = this.isReady;
-    const failed = this.running ?? this.waiting;
-    if (failed === this.waiting) this.waiting = undefined;
+  private loaded(result: LoadResult): void {
+    if (result.sourceState === 'readable') this.shown = this.running;
+    this.shownPageCount = result.pageCount;
     this.running = undefined;
-    this.worker?.terminate();
-    if (wasStarted) this.start();
-    else this.startError = message;
-    if (!failed) return;
+    const crash = this.crash;
+    this.crash = undefined;
+    if (crash) this.report(crash, result.pageCount);
+    else this.handlers.onLoaded(result);
+  }
+
+  /** The engine cannot be trusted after a crash: start it again and bring back the score before it. */
+  private loadCrashed(message: string): void {
+    if (!this.isReady) {
+      this.startError = message;
+      if (this.waiting) this.report({ revision: this.waiting.revision, message }, 0);
+      return;
+    }
+    const failed = this.running;
+    const previous = this.shown;
+    // If this crash came from bringing a score back, the first crash is the one to report.
+    const crash = this.crash ?? (failed && { revision: failed.revision, message });
+    this.running = undefined;
+    this.shown = undefined;
+    this.crash = undefined;
+    this.start();
+    if (!crash) return;
+    if (previous && failed && !this.waiting) {
+      this.crash = crash;
+      this.waiting = { ...previous, pitchView: failed.pitchView };
+    } else {
+      this.report(crash, this.shownPageCount);
+    }
+    // Kept for the next crash when a newer load is already waiting.
+    if (this.waiting && !this.crash) this.shown = previous;
+  }
+
+  /** This score loads but cannot be drawn. It is not loaded again, since it would crash again. */
+  private pageCrashed(message: string): void {
+    const revision = this.shown?.revision;
+    this.shown = undefined;
+    this.waiting ??= this.running;
+    this.running = undefined;
+    this.start();
+    if (revision !== undefined) this.report({ revision, message }, this.shownPageCount);
+  }
+
+  private report({ revision, message }: Crash, pageCount: number): void {
     this.handlers.onLoaded({
-      revision: failed.revision,
+      revision,
       sourceState: 'unsupported',
       problem: { message: `楽譜を描画できませんでした: ${message}` },
-      pageCount: 0,
+      pageCount,
     });
   }
 }

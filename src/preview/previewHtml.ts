@@ -4,14 +4,15 @@ import * as vscode from 'vscode';
 export function previewHtml(webview: vscode.Webview, extensionUri: vscode.Uri): string {
   const asset = (name: string) => webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'dist', 'webview', name)).toString();
   const nonce = randomBytes(16).toString('base64');
-  // connect-src covers only the extension's own files: scores never leave the machine (NFR-003).
+  // cspSource is where VS Code serves local extension files, so scores stay on the machine (NFR-003).
+  // The engraved SVG embeds its music font for text, such as metronome marks, as a data: URL.
   const policy = [
     "default-src 'none'",
     `script-src 'nonce-${nonce}' 'wasm-unsafe-eval'`,
     'worker-src blob:',
     `connect-src ${webview.cspSource}`,
     `style-src ${webview.cspSource} 'unsafe-inline'`,
-    `font-src ${webview.cspSource}`,
+    `font-src ${webview.cspSource} data:`,
   ].join('; ');
 
   return `<!DOCTYPE html>

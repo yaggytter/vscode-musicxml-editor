@@ -27,7 +27,11 @@ export class PreviewPanel implements vscode.Disposable {
   ) {
     this.disposables.push(
       panel.webview.onDidReceiveMessage((message: WebviewToHost) => this.receive(message)),
-      vscode.workspace.onDidOpenTextDocument((opened) => this.follow(opened)),
+      vscode.workspace.onDidOpenTextDocument((opened) => {
+        // The file may have changed while no editor had it open.
+        if (this.follow(opened)) this.refresh();
+      }),
+      ...this.watchClosedFile(),
       vscode.workspace.onDidChangeTextDocument(({ document: changed, contentChanges }) => {
         if (contentChanges.length > 0 && this.follow(changed)) this.refreshSoon();
       }),
@@ -50,6 +54,20 @@ export class PreviewPanel implements vscode.Disposable {
   dispose(): void {
     clearTimeout(this.timer);
     for (const disposable of this.disposables.splice(0)) disposable.dispose();
+  }
+
+  /** VS Code reports disk changes only for open documents. Opening the document again refreshes the preview. */
+  private watchClosedFile(): readonly vscode.Disposable[] {
+    const { uri } = this.document;
+    if (uri.scheme !== 'file') return [];
+    const pattern = new vscode.RelativePattern(vscode.Uri.joinPath(uri, '..'), '*');
+    const watcher = vscode.workspace.createFileSystemWatcher(pattern, false, false, true);
+    const reopen = (changed: vscode.Uri) => {
+      if (!this.document.isClosed || changed.toString() !== this.document.uri.toString()) return;
+      // A file that is gone again keeps its last score on display.
+      vscode.workspace.openTextDocument(changed).then(undefined, () => undefined);
+    };
+    return [watcher, watcher.onDidChange(reopen), watcher.onDidCreate(reopen)];
   }
 
   /** A file closed and opened again is a new document object for the same score. */

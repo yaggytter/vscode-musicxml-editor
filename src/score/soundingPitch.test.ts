@@ -68,4 +68,32 @@ describe('toSoundingPitch', () => {
     );
     expect(toSoundingPitch(source)).toContain('<!-- 🎷 -->\r\n<direction>&amp;🎵</direction>\r\n<note><pitch><step>C</step><octave>4</octave></pitch></note>');
   });
+
+  const B_FLAT = '<diatonic>-1</diatonic><chromatic>-2</chromatic>';
+  const note = (staff: number) => `<note><pitch><step>D</step><octave>4</octave></pitch><staff>${staff}</staff></note>`;
+
+  it('REQ-004 changePitchView: adds the key that a part without one sounds in', () => {
+    const result = toSoundingPitch(score(`<divisions>1</divisions><transpose>${B_FLAT}</transpose>`));
+    expect(result).toContain('</divisions><key><fifths>-2</fifths></key>');
+  });
+
+  it('REQ-004 changePitchView: moves the key of every staff', () => {
+    const keys = '<key number="1"><fifths>2</fifths></key><key number="2"><fifths>3</fifths></key>';
+    const result = toSoundingPitch(score(`${keys}<transpose>${B_FLAT}</transpose>`, note(1) + note(2)));
+    expect(all(result, /<fifths>(.*?)<\/fifths>/g)).toEqual(['0', '1']);
+    expect(pitches(result)).toEqual(['C4', 'C4']);
+  });
+
+  it('REQ-004 changePitchView: moves only the staff that a transposition names', () => {
+    const result = toSoundingPitch(score(`<key><fifths>0</fifths></key><transpose number="2">${B_FLAT}</transpose>`, note(1) + note(2)));
+    expect(pitches(result)).toEqual(['D4', 'C4']);
+  });
+
+  it('REQ-004 changePitchView: reads CDATA and drops the written key to cancel', () => {
+    const key = '<key><cancel>1</cancel><fifths><![CDATA[2]]></fifths></key>';
+    const body = '<note><pitch><step><![CDATA[D]]></step><octave>4</octave></pitch></note>';
+    const result = toSoundingPitch(score(`${key}<transpose>${B_FLAT}</transpose>`, body));
+    expect(result).toContain('<key><fifths>0</fifths></key>');
+    expect(pitches(result)).toEqual(['C4']);
+  });
 });

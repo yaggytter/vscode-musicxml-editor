@@ -1,6 +1,8 @@
 // Ontology: actionTypes.openPreview
 // Ontology: actionTypes.refreshPreview
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const vscode = require('vscode');
 
@@ -42,4 +44,21 @@ exports.run = async function run() {
   await vscode.commands.executeCommand('undo');
   await waitFor(state, (s) => s.displayState === 'current', 'REQ-001 refreshPreview: recovers');
   assert.equal(document.getText(), original, 'NFR-001: the preview does not change the source');
+
+  await followsClosedFile(api);
 };
+
+async function followsClosedFile(api) {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mxl-')), 'closed.musicxml');
+  fs.copyFileSync(FIXTURE, file);
+  const uri = vscode.Uri.file(file);
+  const state = () => api.previewState(uri);
+  // Opened without an editor, so VS Code closes the document again by itself.
+  await vscode.commands.executeCommand('musicxmlEditor.openPreview', uri);
+  await waitFor(state, (s) => s?.displayState === 'current', 'REQ-001 openPreview: works without an editor');
+
+  fs.writeFileSync(file, '<broken');
+  await waitFor(state, (s) => s.displayState === 'stale', 'REQ-001 refreshPreview: follows a file changed on disk');
+  fs.copyFileSync(FIXTURE, file);
+  await waitFor(state, (s) => s.displayState === 'current', 'REQ-001 refreshPreview: follows the repaired file');
+}

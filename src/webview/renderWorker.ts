@@ -19,7 +19,7 @@ verovio.module.onRuntimeInitialized = () => {
         send({ type: 'page', pageNumber: data.pageNumber, svg: renderer.renderPage(data.pageNumber) });
       }
     } catch (error) {
-      send({ type: 'failed', message: String(error) });
+      send({ type: data.type === 'load' ? 'loadFailed' : 'pageFailed', message: String(error) });
     }
   };
   send({ type: 'ready' });
