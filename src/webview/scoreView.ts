@@ -1,5 +1,6 @@
 import { applyReplacements } from '../edit/scoreDraft';
 import type { HostToWebview, LoadRequest, LoadResult, WebviewToHost } from '../preview/messages';
+import { parseNoteId } from '../score/noteAddress';
 import { ExcerptClient } from './excerptClient';
 import { PageList } from './pageList';
 import { RendererClient } from './rendererClient';
@@ -11,6 +12,8 @@ const IDLE_MS = 1000;
 const NOTES = 'g.note, g.rest, g.mRest';
 const CLICK_RADIUS_PX = 14;
 const SCROLL_MARGIN_PX = 60;
+/** Where the view puts a measure that playing has moved on to. */
+const FOLLOW_POSITION = 0.2;
 
 /** The drawn score: keeps it up to date with the source, and shows and picks the selected note. */
 export class ScoreView {
@@ -24,6 +27,10 @@ export class ScoreView {
   private selected: string | undefined;
   /** The selection still has to be scrolled into view. */
   private isSeeking = false;
+  private playing: ReadonlySet<string> = new Set();
+  /** A sounding note that still has to be scrolled into view. */
+  private followed: string | undefined;
+  private followedMeasure: number | undefined;
 
   constructor(
     workerUrl: string,
@@ -36,6 +43,8 @@ export class ScoreView {
       onPage: (pageNumber, svg) => this.pages.show(pageNumber, svg),
       onLocated: (noteId, pageNumber) => {
         if (noteId === this.selected && this.isSeeking && pageNumber > 0) this.pages.scrollTo(pageNumber);
+        // Its page is not drawn yet. The view moves on to the note when it is.
+        if (noteId === this.followed && pageNumber > 0) this.pages.scrollTo(pageNumber);
       },
     });
     this.excerpts = new ExcerptClient(workerUrl, (pageNumber, revision, svg) => this.pages.showAhead(pageNumber, revision, svg));
@@ -45,6 +54,7 @@ export class ScoreView {
       (pageNumber) => this.client.requestPage(pageNumber),
       (revision) => {
         this.markSelected();
+        this.markPlaying();
         this.send({ type: 'drawn', revision });
       },
     );
@@ -88,6 +98,40 @@ export class ScoreView {
     this.isSeeking = this.selected !== undefined;
     this.markSelected();
     if (this.selected && this.isSeeking) this.client.locate(this.selected);
+  }
+
+  /** Marks the sounding notes, and follows those of one part from measure to measure. */
+  // Ontology: actionTypes.startPlayback (REQ-030)
+  showPlaying(noteIds: ReadonlySet<string>, part: number): void {
+    this.playing = noteIds;
+    const sounding = [...noteIds].flatMap((id) => {
+      const address = parseNoteId(id);
+      return address ? [{ id, ...address }] : [];
+    });
+    const leader = sounding.find((note) => note.part === part) ?? sounding[0];
+    if (noteIds.size === 0) [this.followed, this.followedMeasure] = [undefined, undefined];
+    else if (leader && leader.measure !== this.followedMeasure) [this.followed, this.followedMeasure] = [leader.id, leader.measure];
+    this.markPlaying();
+    if (this.followed) this.client.locate(this.followed);
+  }
+
+  private markPlaying(): void {
+    for (const element of this.container.querySelectorAll('.playing')) if (!this.playing.has(element.id)) element.classList.remove('playing');
+    for (const id of this.playing) this.container.querySelector(`#${id}`)?.classList.add('playing');
+    const element = this.followed && this.container.querySelector(`#${this.followed}`);
+    if (!element) return;
+    this.followed = undefined;
+    this.follow(element);
+  }
+
+  private follow(note: Element): void {
+    const view = this.viewport.getBoundingClientRect();
+    const measure = note.closest('g.measure')?.getBoundingClientRect();
+    // A full score can be taller than the view. Then the note itself has to be visible.
+    const box = measure && measure.height <= view.height && measure.width <= view.width ? measure : note.getBoundingClientRect();
+    const distance = (start: number, end: number, from: number, to: number) =>
+      start >= from && end <= to ? 0 : start - from - Math.min((to - from) * FOLLOW_POSITION, Math.max(0, to - from - (end - start)));
+    this.viewport.scrollBy(distance(box.left, box.right, view.left, view.right), distance(box.top, box.bottom, view.top, view.bottom));
   }
 
   private reload(): void {

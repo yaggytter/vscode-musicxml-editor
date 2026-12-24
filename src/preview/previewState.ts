@@ -2,6 +2,7 @@
 export type SourceState = 'readable' | 'malformed' | 'unsupported';
 export type DisplayState = 'current' | 'updating' | 'stale';
 export type PitchView = 'written' | 'sounding';
+export type PlaybackState = 'stopped' | 'playing';
 
 export interface EntryView {
   readonly noteValue: string | undefined;
@@ -18,7 +19,7 @@ export interface SourceProblem {
   readonly column?: number;
 }
 
-// Ontology: objectTypes.ScorePreview (REQ-001, REQ-004)
+// Ontology: objectTypes.ScorePreview (REQ-001, REQ-004, REQ-030, REQ-031)
 export interface PreviewState {
   readonly displayState: DisplayState;
   readonly pitchView: PitchView;
@@ -32,6 +33,9 @@ export interface PreviewState {
   readonly entry: EntryView;
   /** Why the last edit was rejected. */
   readonly rejection: string | undefined;
+  readonly playbackState: PlaybackState;
+  /** Whether selected and edited notes sound. */
+  readonly isNoteSoundOn: boolean;
 }
 
 export const MIN_ZOOM_PERCENT = 25;
@@ -50,6 +54,8 @@ export function openPreviewState(): PreviewState {
     description: '',
     entry: { noteValue: undefined, dots: 0, instrument: undefined, instruments: [] },
     rejection: undefined,
+    playbackState: 'stopped',
+    isNoteSoundOn: true,
   };
 }
 
@@ -70,6 +76,27 @@ export function finishRefresh(state: PreviewState, sourceState: SourceState, pro
 // Ontology: actionTypes.changePitchView (REQ-004)
 export function changePitchView(state: PreviewState, pitchView: PitchView): PreviewState {
   return { ...state, pitchView };
+}
+
+// Ontology: actionTypes.startPlayback (REQ-030)
+export function startPlayback(state: PreviewState): PreviewState {
+  return { ...state, playbackState: 'playing', rejection: undefined };
+}
+
+// Ontology: actionTypes.stopPlayback (REQ-030)
+export function stopPlayback(state: PreviewState): PreviewState {
+  return { ...state, playbackState: 'stopped' };
+}
+
+/** The end of the score, a change of the source, or a sound source that failed. */
+// Ontology: actionTypes.endPlayback (REQ-030)
+export function endPlayback(state: PreviewState, problem?: string): PreviewState {
+  return { ...state, playbackState: 'stopped', rejection: problem ?? state.rejection };
+}
+
+// Ontology: actionTypes.changeNoteSound (REQ-031)
+export function changeNoteSound(state: PreviewState, isNoteSoundOn: boolean): PreviewState {
+  return { ...state, isNoteSoundOn };
 }
 
 // Ontology: actionTypes.changeZoom (REQ-001)

@@ -3,7 +3,7 @@
   "displayName": "MusicXML Editor",
   "version": "0.0.1",
   "private": true,
-  "description": "MusicXML を楽譜としてプレビューし、楽譜上のキーボード操作で編集する",
+  "description": "MusicXML を楽譜としてプレビューし、楽譜上のキーボード操作で編集し、内蔵の音源で鳴らす",
   "publisher": "yaggytter",
   "categories": [
     "Visualization",
@@ -42,8 +42,12 @@
         "viewType": "musicxmlEditor.preview",
         "displayName": "楽譜プレビュー",
         "selector": [
-          { "filenamePattern": "*.musicxml" },
-          { "filenamePattern": "*.xml" }
+          {
+            "filenamePattern": "*.musicxml"
+          },
+          {
+            "filenamePattern": "*.xml"
+          }
         ],
         "priority": "option"
       }
@@ -85,6 +89,7 @@
     "saxes": "^6.0.0",
     "typescript": "^7.1.2",
     "verovio": "^6.5.0",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "webaudio-tinysynth": "^1.1.3"
   }
 }

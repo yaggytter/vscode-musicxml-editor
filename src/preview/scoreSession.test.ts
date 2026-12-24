@@ -1,5 +1,7 @@
 // Ontology: actionTypes.selectNote
 // Ontology: actionTypes.followSourceCursor
+// Ontology: actionTypes.startPlayback
+// Ontology: actionTypes.chooseEntryInstrument
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Intent } from '../edit/intents';
@@ -124,5 +126,66 @@ describe('description', () => {
     expect(describeNote(index, at(3, 0, 1), 'written')).toMatch(/Drumset.*八分音符/);
     expect(describeEntry(index, 0, { value: undefined, instrument: undefined }).instruments).toEqual([]);
     expect(describeEntry(index, 3, { value: undefined, instrument: undefined }).instruments).toHaveLength(6);
+  });
+});
+
+describe('sound', () => {
+  /** The key that sounds after an intent, or undefined for silence. */
+  function heard(address: ReturnType<typeof at>, intent: Intent, view: 'written' | 'sounding' = 'written') {
+    const session = new ScoreSession(band);
+    session.select(address, 1);
+    const plan = session.plan(intent, view);
+    session.accept(plan, 2);
+    return plan.heard && session.soundOf(plan.heard);
+  }
+  const clarinet = at(0, 0, 0);
+  const drum = at(3, 0, 1);
+
+  it('REQ-031 selectNote: sounds the note that the selection moves to', () => {
+    // A 5 for a clarinet in B flat.
+    expect(heard(clarinet, { type: 'move', move: 'next' })).toEqual({ key: 79, program: 72, volume: 0.8 });
+    const session = new ScoreSession(band);
+    expect(session.plan({ type: 'move', move: 'next' }, 'written').heard).toEqual({ note: clarinet });
+  });
+
+  it('REQ-031 changePitch: sounds the new pitch, the same in both views', () => {
+    const up: Intent = { type: 'shift', unit: 'octave', direction: 1 };
+    expect(heard(clarinet, up)?.key).toBe(88);
+    expect(heard(clarinet, up, 'sounding')?.key).toBe(88);
+  });
+
+  it('REQ-031 changePercussionInstrument and chooseEntryInstrument: sound the drum', () => {
+    expect(heard(drum, { type: 'shift', unit: 'step', direction: -1 })).toMatchObject({ program: undefined });
+    expect(heard(drum, { type: 'instrument', id: 'P1-I38' })).toEqual({ key: 38, program: undefined, volume: 0.8 });
+  });
+
+  it('REQ-031 enterNote: sounds the entered note although the selection moves on', () => {
+    const session = new ScoreSession(band);
+    session.select(clarinet, 1);
+    perform(session, { type: 'delete' }, 2);
+    const { plan } = perform(session, { type: 'letter', step: 'C' }, 3);
+    expect(session.selected).toEqual(at(0, 0, 1));
+    expect(plan.heard).toEqual({ note: clarinet });
+    expect(session.soundOf({ note: clarinet })?.key).toBeDefined();
+  });
+
+  it('REQ-031 addChordNote and changeDuration: sound the note in question', () => {
+    expect(heard(clarinet, { type: 'addLetter', step: 'A' })?.key).toBe(79);
+    expect(heard(clarinet, { type: 'length', name: 'eighth' })?.key).toBe(76);
+  });
+
+  it('REQ-031 deleteNote: is silent, and so are rests', () => {
+    expect(heard(clarinet, { type: 'delete' })).toBeUndefined();
+    const session = new ScoreSession(band);
+    session.select(clarinet, 1);
+    perform(session, { type: 'delete' }, 2);
+    expect(session.soundOf({ note: clarinet })).toBeUndefined();
+  });
+
+  it('REQ-030 startPlayback: starts at the selected note, and rejects a score that cannot be read', () => {
+    const session = new ScoreSession(band);
+    session.select(at(0, 0, 1), 1);
+    expect(session.startPerformance().next(1).notes[0]).toMatchObject({ noteId: 'mxl-n0-0-1', at: 0 });
+    expect(() => new ScoreSession(`${band}<broken`).startPerformance()).toThrow('楽譜として読めない');
   });
 });

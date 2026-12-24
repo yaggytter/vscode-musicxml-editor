@@ -3,9 +3,10 @@ import { type Entry, entryInstrumentFor } from '../edit/editor';
 import { pitchFrame } from '../edit/pitchMoves';
 import { findNote } from '../edit/scoreDraft';
 import type { NoteAddress } from '../score/noteAddress';
+import { partDefinition } from '../score/partDefinition';
 import { byPosition, percussionOf } from '../score/percussion';
 import type { ScoreIndex } from '../score/scoreIndex';
-import { childText, parseElement } from '../score/xmlTree';
+import { childText } from '../score/xmlTree';
 import type { EntryView, PitchView } from './previewState';
 
 const VALUE_NAMES: Readonly<Record<string, string>> = {
@@ -42,10 +43,6 @@ export function describeEntry(index: ScoreIndex | undefined, part: number | unde
 }
 
 function partName(index: ScoreIndex, part: number): string {
-  const range = index.parts[part];
-  const header = index.source.slice(0, index.parts[0]?.start ?? 0);
-  const definition = [...header.matchAll(/<score-part\s[\s\S]*?<\/score-part>/g)]
-    .map(([xml]) => parseElement(xml))
-    .find(({ attributes }) => attributes.id === range?.id);
+  const definition = partDefinition(index, part);
   return (definition && childText(definition, 'part-name')) ?? '';
 }

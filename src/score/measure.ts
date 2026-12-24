@@ -23,6 +23,7 @@ export interface NoteInfo {
   readonly staff: string;
   readonly isChordMember: boolean;
   readonly isGrace: boolean;
+  readonly isCue: boolean;
   readonly isInTuplet: boolean;
   readonly duration: number;
   readonly pitch: Pitch | undefined;
@@ -83,6 +84,7 @@ export function readNote(xml: string): NoteInfo {
     staff: childText(element, 'staff') ?? '1',
     isChordMember: child(element, 'chord') !== undefined,
     isGrace: child(element, 'grace') !== undefined,
+    isCue: child(element, 'cue') !== undefined,
     isInTuplet: child(element, 'time-modification') !== undefined,
     duration: childNumber(element, 'duration') ?? 0,
     pitch: pitch && {

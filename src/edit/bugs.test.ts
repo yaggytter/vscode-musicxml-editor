@@ -183,7 +183,7 @@ describe('unusual measures', () => {
 describe('drums that share a line or a moment', () => {
   const instruments = ['H G 5', 'S C 5', 'X C 5', 'K F 4'].map((text) => {
     const [id = '', displayStep = '', octave] = text.split(' ');
-    return { id, name: id, displayStep, displayOctave: Number(octave), notehead: undefined };
+    return { id, name: id, displayStep, displayOctave: Number(octave), notehead: undefined, midiKey: 38 };
   });
   const [, , , kick] = instruments;
   const drum = (id: string, { chord = false, tie = '', grace = false } = {}) => {

@@ -37,6 +37,10 @@ export function previewHtml(webview: vscode.Webview, extensionUri: vscode.Uri): 
 </head>
 <body data-verovio="${asset('verovio-toolkit-wasm.js')}" data-worker="${asset('renderWorker.js')}">
   <div class="toolbar" role="toolbar" aria-label="楽譜の表示">
+    <div class="group" role="group" aria-label="再生">
+      <button id="play" type="button" title="選んだ音符から再生 (Space)">▶ 再生</button>
+      <button id="note-sound" type="button" aria-pressed="true" title="選んだ音符、編集した音符の音を鳴らす">音を確認</button>
+    </div>
     <div class="group" role="group" aria-label="拡大率">
       <button id="zoom-out" type="button" aria-label="縮小">−</button>
       <button id="zoom-reset" type="button" title="100% に戻す">100%</button>

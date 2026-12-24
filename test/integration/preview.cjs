@@ -3,6 +3,9 @@
 // Ontology: actionTypes.selectNote
 // Ontology: actionTypes.followSourceCursor
 // Ontology: actionTypes.changePitch
+// Ontology: actionTypes.startPlayback
+// Ontology: actionTypes.stopPlayback
+// Ontology: actionTypes.endPlayback
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -50,6 +53,7 @@ exports.run = async function run() {
 
   await editsAndUndoes(api, document, editor);
   await syncsWithSource(api, document, editor);
+  await plays(api, document, editor);
   await followsClosedFile(api);
 };
 
@@ -99,6 +103,34 @@ async function syncsWithSource(api, document, editor) {
   // A cursor moved by a program is not followed. A key press is.
   await vscode.commands.executeCommand('cursorMove', { to: 'right', value: 3 });
   await waitFor(state, (s) => s.selected === 'mxl-n0-0-1', 'REQ-011 followSourceCursor: selects the note at the cursor');
+}
+
+async function plays(api, document, editor) {
+  const { uri } = document;
+  const original = document.getText();
+  const state = () => api.previewState(uri);
+  const toggle = () => api.receive(uri, { type: 'togglePlayback' });
+  const isPlaying = (s) => s.playbackState === 'playing';
+  const isStopped = (s) => s.playbackState === 'stopped';
+
+  // Webviews keep audio off until the user clicks or presses a key in them, which this test cannot do.
+  toggle();
+  await waitFor(state, isPlaying, 'REQ-030 startPlayback: starts');
+  await waitFor(state, isStopped, 'REQ-030 endPlayback: ends without sound');
+  assert.match(state().rejection, /再生できませんでした/, 'REQ-030 endPlayback: says why');
+
+  toggle();
+  await waitFor(state, isPlaying, 'REQ-030 startPlayback: starts again');
+  toggle();
+  await waitFor(state, isStopped, 'REQ-030 stopPlayback: stops');
+
+  toggle();
+  await waitFor(state, isPlaying, 'REQ-030 startPlayback: starts a third time');
+  await editor.edit((edit) => edit.insert(document.positionAt(original.length), ' '));
+  await waitFor(state, isStopped, 'REQ-030 endPlayback: stops when the source changes');
+  await vscode.commands.executeCommand('undo');
+  assert.equal(document.getText(), original, 'NFR-001 startPlayback: does not change the source');
+  await waitFor(state, (s) => s.displayState === 'current', 'settles');
 }
 
 async function followsClosedFile(api) {

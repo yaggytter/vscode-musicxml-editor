@@ -2,7 +2,10 @@ import { type Intent, intentOf } from '../edit/intents';
 import type { NoteValueName } from '../edit/noteValue';
 import type { HostToWebview, WebviewToHost } from '../preview/messages';
 import type { EntryView, PreviewState } from '../preview/previewState';
+import { NoteSound } from './noteSound';
+import { Player } from './player';
 import { ScoreView } from './scoreView';
+import { SoundSource } from './soundSource';
 
 declare function acquireVsCodeApi(): { postMessage(message: WebviewToHost): void };
 
@@ -26,9 +29,12 @@ const dot = byId('dot');
 const lengthButtons = [...document.querySelectorAll<HTMLElement>('[data-length]')];
 const instrumentField = byId('instrument-field');
 const instrumentSelect = byId('instrument') as HTMLSelectElement;
+const playButton = byId('play');
+const noteSoundButton = byId('note-sound');
 const HINT = description.textContent ?? '';
 
 let zoomPercent = 100;
+let isNoteSoundOn = true;
 
 async function createWorkerUrl(): Promise<string> {
   // Webviews can only start workers from blobs. Verovio stays a separate, unmodified file.
@@ -59,6 +65,11 @@ function showState(state: PreviewState): void {
   problem.textContent = state.problem ? `${place}${state.problem.message}${isKept}` : '';
   description.textContent = state.description || HINT;
   rejection.textContent = state.rejection ?? '';
+  const isPlaying = state.playbackState === 'playing';
+  playButton.textContent = isPlaying ? '■ 停止' : '▶ 再生';
+  playButton.title = isPlaying ? '再生を止める (Space)' : '選んだ音符から再生 (Space)';
+  isNoteSoundOn = state.isNoteSoundOn;
+  noteSoundButton.setAttribute('aria-pressed', String(isNoteSoundOn));
   showEntry(state.entry);
 }
 
@@ -75,12 +86,22 @@ function sendIntent(intent: Intent): void {
   vscode.postMessage({ type: 'intent', intent });
 }
 
+function togglePlayback(): void {
+  vscode.postMessage({ type: 'togglePlayback' });
+}
+
 /** The keyboard edits the selected note. Keys without a meaning here go on to VS Code. */
 function bindEditing(): void {
   // Opened from its tab, the preview has the focus but none of its elements does.
   document.addEventListener('keydown', (event) => {
     const isInToolbar = event.target instanceof Element && event.target.closest('.toolbar') !== null;
     if (event.isComposing || isInToolbar) return;
+    if (event.code === 'Space' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) togglePlayback();
+      return;
+    }
     const intent = intentOf(event);
     if (!intent) return;
     event.preventDefault();
@@ -106,6 +127,8 @@ function bindToolbar(): void {
   const changeZoom = (percent: number | undefined) => {
     if (percent !== undefined) vscode.postMessage({ type: 'changeZoom', zoomPercent: percent });
   };
+  playButton.addEventListener('click', togglePlayback);
+  noteSoundButton.addEventListener('click', () => vscode.postMessage({ type: 'changeNoteSound', isOn: !isNoteSoundOn }));
   byId('zoom-out').addEventListener('click', () => changeZoom(ZOOM_STEPS.findLast((step) => step < zoomPercent)));
   byId('zoom-in').addEventListener('click', () => changeZoom(ZOOM_STEPS.find((step) => step > zoomPercent)));
   zoomReset.addEventListener('click', () => changeZoom(100));
@@ -117,11 +140,25 @@ async function start(): Promise<void> {
   bindToolbar();
   bindEditing();
   const view = new ScoreView(await createWorkerUrl(), pagesElement, viewport, (message) => vscode.postMessage(message));
+  const player = new Player(new SoundSource(), {
+    onSounding: (noteIds, part) => view.showPlaying(noteIds, part),
+    onNeedMore: (run) => vscode.postMessage({ type: 'nextPassage', run }),
+    onEnd: (run, problem) => vscode.postMessage({ type: 'playbackEnded', run, ...(problem === undefined ? {} : { problem }) }),
+  });
+  // A sound source of its own, so that stopping one does not cut off the other.
+  const noteSound = new NoteSound(new SoundSource(), (message) => (rejection.textContent = message));
   window.addEventListener('message', ({ data }: MessageEvent<HostToWebview>) => {
     switch (data.type) {
       case 'state':
         showState(data.state);
         view.select(data.state.selected);
+        if (data.state.playbackState === 'stopped') player.stop();
+        break;
+      case 'sound':
+        void noteSound.sound(data.sound);
+        break;
+      case 'passage':
+        player.receive(data);
         break;
       case 'reveal':
         view.reveal();

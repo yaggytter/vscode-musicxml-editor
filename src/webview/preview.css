@@ -22,4 +22,6 @@ select { padding: 2px 4px; border: 1px solid var(--vscode-dropdown-border); bord
 #viewport:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .note, .rest, .mRest { cursor: pointer; }
 .page .selected, .page .selected * { fill: #0a5bd3; stroke: #0a5bd3; }
-/* Chosen for contrast on white paper, in every theme. */
+/* Both chosen for contrast on white paper, in every theme. */
+.page .playing, .page .playing * { fill: #b3400a; stroke: #b3400a; }
+#play { min-width: 72px; }

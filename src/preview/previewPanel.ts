@@ -1,22 +1,30 @@
 import * as vscode from 'vscode';
+import type { Heard } from '../edit/editor';
 import type { Intent } from '../edit/intents';
 import { EditRejection } from '../edit/rejection';
 import type { Replacement } from '../edit/scoreDraft';
+import type { Performance } from '../playback/performance';
 import { noteId, parseNoteId } from '../score/noteAddress';
 import { describeEntry, describeNote } from './describe';
 import type { HostToWebview, WebviewToHost } from './messages';
 import { previewHtml } from './previewHtml';
 import {
   beginRefresh,
+  changeNoteSound,
   changePitchView,
   changeZoom,
+  endPlayback,
   finishRefresh,
   openPreviewState,
   type PreviewState,
+  startPlayback,
+  stopPlayback,
 } from './previewState';
 import { type Plan, ScoreSession } from './scoreSession';
 
 const REFRESH_DELAY_MS = 300;
+/** How much of the score is read at a time while it plays. */
+const PASSAGE_SECONDS = 8;
 
 /** One preview of one document. All edits go through the document, so undo and save work as in a text editor. */
 export class PreviewPanel implements vscode.Disposable {
@@ -29,6 +37,9 @@ export class PreviewPanel implements vscode.Disposable {
   /** Edits run one after another, each on the text that the one before it left. */
   private queue: Promise<void> = Promise.resolve();
   private applying: Plan | undefined;
+  private performance: Performance | undefined;
+  /** Tells the messages of one playback from those of the one before. */
+  private run = 0;
   private readonly highlight = vscode.window.createTextEditorDecorationType({
     backgroundColor: new vscode.ThemeColor('editor.wordHighlightStrongBackground'),
   });
@@ -104,7 +115,20 @@ export class PreviewPanel implements vscode.Disposable {
           this.session.select(address, message.revision);
           this.showSelection();
           this.showSource();
+          this.sound({ note: address });
         });
+        break;
+      case 'togglePlayback':
+        void this.enqueue(async () => this.togglePlayback());
+        break;
+      case 'nextPassage':
+        if (message.run === this.run) this.sendPassage();
+        break;
+      case 'playbackEnded':
+        if (message.run === this.run) this.endPlayback(message.problem);
+        break;
+      case 'changeNoteSound':
+        this.show(changeNoteSound(this.state, message.isOn));
         break;
       case 'intent':
         void this.perform(message.intent);
@@ -119,7 +143,38 @@ export class PreviewPanel implements vscode.Disposable {
       else this.session.accept(plan, this.revision);
       this.showSelection();
       this.showSource();
+      if (plan.heard) this.sound(plan.heard);
     });
+  }
+
+  // Ontology: actionTypes.selectNote (REQ-031)
+  private sound(heard: Heard): void {
+    if (!this.state.isNoteSoundOn || this.performance) return;
+    const sound = this.session.soundOf(heard);
+    if (sound) this.post({ type: 'sound', sound });
+  }
+
+  private togglePlayback(): void {
+    if (this.performance) {
+      this.performance = undefined;
+      this.show(stopPlayback(this.state));
+      return;
+    }
+    this.performance = this.session.startPerformance();
+    this.run += 1;
+    this.show(startPlayback(this.state));
+    this.sendPassage();
+  }
+
+  private sendPassage(): void {
+    const passage = this.performance?.next(PASSAGE_SECONDS);
+    if (passage) this.post({ type: 'passage', run: this.run, passage, part: this.session.selected?.part ?? 0 });
+  }
+
+  private endPlayback(problem?: string): void {
+    if (!this.performance) return;
+    this.performance = undefined;
+    this.show(endPlayback(this.state, problem));
   }
 
   private enqueue(task: () => Promise<void>): Promise<void> {
@@ -148,6 +203,7 @@ export class PreviewPanel implements vscode.Disposable {
   }
 
   private textChanged({ contentChanges, reason }: vscode.TextDocumentChangeEvent): void {
+    this.endPlayback();
     const source = this.document.getText();
     const plan = this.applying;
     this.applying = undefined;

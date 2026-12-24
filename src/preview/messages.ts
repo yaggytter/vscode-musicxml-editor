@@ -1,6 +1,8 @@
 import type { Intent } from '../edit/intents';
 import type { Replacement } from '../edit/scoreDraft';
+import type { Passage } from '../playback/performance';
 import type { PageLayout } from '../score/excerpt';
+import type { MidiSound } from '../score/midiSound';
 import type { PitchView, PreviewState, SourceProblem, SourceState } from './previewState';
 
 export interface LoadRequest {
@@ -25,7 +27,18 @@ export interface LoadResult {
   readonly pageCount: number;
 }
 
+/** A piece of the score to play. The first one of a run starts it. */
+export interface PassageMessage {
+  readonly run: number;
+  readonly passage: Passage;
+  /** The part whose notes the view follows. */
+  readonly part: number;
+}
+
 export type HostToWebview =
+  /** Sounds one note for a moment. */
+  | { readonly type: 'sound'; readonly sound: MidiSound }
+  | ({ readonly type: 'passage' } & PassageMessage)
   /** Scrolls to the selected note, also when it was selected before. */
   | { readonly type: 'reveal' }
   | { readonly type: 'state'; readonly state: PreviewState }
@@ -46,6 +59,11 @@ export type WebviewToHost =
   | { readonly type: 'changePitchView'; readonly pitchView: PitchView }
   | { readonly type: 'select'; readonly noteId: string; readonly revision: number }
   | { readonly type: 'intent'; readonly intent: Intent }
+  | { readonly type: 'togglePlayback' }
+  | { readonly type: 'nextPassage'; readonly run: number }
+  /** The last note has ended, or the sound source failed. */
+  | { readonly type: 'playbackEnded'; readonly run: number; readonly problem?: string }
+  | { readonly type: 'changeNoteSound'; readonly isOn: boolean }
   /** The first new drawing after an edit, for measuring how fast edits show. */
   | { readonly type: 'drawn'; readonly revision: number };
 

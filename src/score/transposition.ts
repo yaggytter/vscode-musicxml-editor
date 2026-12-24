@@ -37,11 +37,16 @@ export function transposePitch(pitch: Pitch, by: Transposition): Pitch {
   const position = pitch.octave * STEPS_PER_OCTAVE + stepIndex + by.diatonic;
   const octave = Math.floor(position / STEPS_PER_OCTAVE);
   const newIndex = position - octave * STEPS_PER_OCTAVE;
-  const target = semitones(pitch.octave, stepIndex) + pitch.alter + by.chromatic;
-  return { step: STEPS.charAt(newIndex), alter: target - semitones(octave, newIndex), octave };
+  const target = semitones(pitch) + by.chromatic;
+  return { step: STEPS.charAt(newIndex), alter: target - naturalSemitones(octave, newIndex), octave };
 }
 
-function semitones(octave: number, stepIndex: number): number {
+/** From C 0 up. */
+export function semitones({ step, alter, octave }: Pitch): number {
+  return naturalSemitones(octave, STEPS.indexOf(step)) + alter;
+}
+
+function naturalSemitones(octave: number, stepIndex: number): number {
   return octave * SEMITONES_PER_OCTAVE + (STEP_SEMITONES[stepIndex] ?? 0);
 }
 

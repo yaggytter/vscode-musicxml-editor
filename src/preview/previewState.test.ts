@@ -1,8 +1,10 @@
+// Ontology: actionTypes.changeNoteSound
+// Ontology: actionTypes.endPlayback
 // Ontology: actionTypes.refreshPreview
 // Ontology: actionTypes.changePitchView
 // Ontology: actionTypes.changeZoom
 import { describe, expect, it } from 'vitest';
-import { beginRefresh, changePitchView, changeZoom, finishRefresh, openPreviewState } from './previewState';
+import { beginRefresh, changePitchView, changeZoom, finishRefresh, openPreviewState, changeNoteSound, endPlayback, startPlayback, stopPlayback } from './previewState';
 
 describe('preview state', () => {
   it('REQ-004 openPreview: starts at written pitch and 100%', () => {
@@ -31,4 +33,20 @@ describe('preview state', () => {
       expect(changeZoom(openPreviewState(), requested).zoomPercent).toBe(expected);
     },
   );
+});
+
+describe('sound', () => {
+  it('REQ-031 changeNoteSound: is on at first and does not touch playing', () => {
+    const playing = startPlayback(openPreviewState());
+    expect(playing.isNoteSoundOn).toBe(true);
+    expect(changeNoteSound(playing, false)).toEqual({ ...playing, isNoteSoundOn: false });
+  });
+
+  it('REQ-030 startPlayback, stopPlayback and endPlayback: change the playback state', () => {
+    const stopped = openPreviewState();
+    expect(stopped.playbackState).toBe('stopped');
+    expect(startPlayback(stopped).playbackState).toBe('playing');
+    expect(stopPlayback(startPlayback(stopped))).toEqual(stopped);
+    expect(endPlayback(startPlayback(stopped), 'no device')).toMatchObject({ playbackState: 'stopped', rejection: 'no device' });
+  });
 });

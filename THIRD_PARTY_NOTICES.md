@@ -6,6 +6,12 @@
 - Source: <https://github.com/rism-digital/verovio>
 - Shipped unmodified as `dist/webview/verovio-toolkit-wasm.js`, copied from the `verovio` npm package. To use another build, replace that file.
 
+## webaudio-tinysynth 1.1.3
+
+- License: Apache License 2.0 (`licenses/webaudio-tinysynth-LICENSE.txt`)
+- Source: <https://github.com/g200kg/webaudio-tinysynth>
+- Bundled and minified, otherwise unmodified, in `dist/webview/main.js`.
+
 ## saxes 6.0.0
 
 - License: ISC

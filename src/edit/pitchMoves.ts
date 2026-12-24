@@ -1,13 +1,12 @@
 import type { PartPitch, StaffPitch } from '../score/soundingPitch';
 import { pitchOf } from '../score/soundingPitch';
-import { NO_TRANSPOSITION, type Pitch, type Transposition, transposeKey, transposePitch } from '../score/transposition';
+import { NO_TRANSPOSITION, type Pitch, semitones, type Transposition, transposeKey, transposePitch } from '../score/transposition';
 import type { PitchView } from '../preview/previewState';
 import { keyAlter } from './accidentals';
 
 export type PitchUnit = 'step' | 'semitone' | 'octave';
 
 export const STEPS = 'CDEFGAB';
-const STEP_SEMITONES = [0, 2, 4, 5, 7, 9, 11];
 
 /** The key and pitches a user sees, which differ from the file when the view is at sounding pitch. */
 export interface PitchFrame {
@@ -36,10 +35,6 @@ function fromDiatonic(position: number, fifths: number): Pitch {
   const octave = Math.floor(position / STEPS.length);
   const step = STEPS.charAt(position - octave * STEPS.length);
   return { step, alter: keyAlter(fifths, step), octave };
-}
-
-export function semitones({ step, alter, octave }: Pitch): number {
-  return octave * 12 + (STEP_SEMITONES[STEPS.indexOf(step)] ?? 0) + alter;
 }
 
 export function movePitch(pitch: Pitch, unit: PitchUnit, direction: 1 | -1, fifths: number): Pitch {

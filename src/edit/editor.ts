@@ -32,7 +32,12 @@ export interface Outcome {
   readonly replacements: readonly Replacement[];
   readonly selected: NoteAddress;
   readonly entry: Entry;
+  /** What to sound, so that the user hears what was selected or edited. */
+  readonly heard?: Heard | undefined;
 }
+
+/** A note of the edited score, or the instrument chosen for entry. */
+export type Heard = { readonly note: NoteAddress } | { readonly instrument: string };
 
 const MIDDLE_OF_TREBLE: Pitch = { step: 'B', alter: 0, octave: 4 };
 const MIDDLE_OF_BASS: Pitch = { step: 'D', alter: 0, octave: 3 };
@@ -48,15 +53,17 @@ export function perform(index: ScoreIndex, selected: NoteAddress, view: PitchVie
     replacements: result.replacements,
     selected: result.advances ? following(index, result) : result.selected,
     entry,
+    heard: { note: result.selected },
   });
+  const chosen = (next: Entry): Outcome => stay({ entry: next, heard: next.instrument === undefined ? undefined : { instrument: next.instrument } });
 
   switch (intent.type) {
     case 'move':
-      return stay({ selected: moveSelection(index, selected, intent.move) });
+      return moved(moveSelection(index, selected, intent.move), entry);
     case 'shift':
       if (instruments.length > 0 && note.kind !== 'pitched') {
         if (intent.unit !== 'step') reject('ドラム譜では、↑↓ で打楽器を切り替えます。');
-        if (note.kind === 'rest') return stay({ entry: { ...entry, instrument: cycled(instruments, entry.instrument, intent.direction) } });
+        if (note.kind === 'rest') return chosen({ ...entry, instrument: cycled(instruments, entry.instrument, intent.direction) });
         return edited(changePercussionInstrument(index, selected, neighbour(context, instruments, intent.direction), instruments));
       }
       return edited(changePitch(index, selected, inFrame(context, view, (pitch, frame) => movePitch(pitch, intent.unit, intent.direction, frame.fifths))));
@@ -78,16 +85,22 @@ export function perform(index: ScoreIndex, selected: NoteAddress, view: PitchVie
       return withLength(index, selected, entry, { ...value, dots: value.dots === 0 ? 1 : 0 });
     }
     case 'delete':
-      return edited(deleteNote(index, selected));
+      // What is left did not change, so there is nothing to hear.
+      return { ...edited(deleteNote(index, selected)), heard: undefined };
     case 'instrument':
-      return stay({ entry: chooseEntryInstrument(entry, instrumentOf(instruments, intent.id)) });
+      return chosen(chooseEntryInstrument(entry, instrumentOf(instruments, intent.id)));
     case 'cycleInstrument':
-      return stay({ entry: { ...entry, instrument: cycled(instruments, entry.instrument, intent.direction === 1 ? -1 : 1) } });
+      return chosen({ ...entry, instrument: cycled(instruments, entry.instrument, intent.direction === 1 ? -1 : 1) });
     case 'enterInstrument':
       return edited(enterPercussionNote(index, selected, instrumentOf(instruments, entryInstrumentFor(instruments, entry)), entryValue(entry, context), instruments));
     case 'addInstrument':
       return edited(addPercussionChordNote(index, selected, instrumentOf(instruments, entryInstrumentFor(instruments, entry)), instruments));
   }
+}
+
+/** A selection made with the keyboard. */
+export function moved(selected: NoteAddress, entry: Entry): Outcome {
+  return { replacements: [], selected, entry, heard: { note: selected } };
 }
 
 // Ontology: actionTypes.chooseEntryInstrument (REQ-023)
@@ -97,7 +110,7 @@ export function chooseEntryInstrument(entry: Entry, instrument: PercussionInstru
 
 function withLength(index: ScoreIndex, selected: NoteAddress, entry: Entry, value: NoteValue): Outcome {
   const result = changeDuration(index, selected, value);
-  return { ...result, entry: { ...entry, value } };
+  return { ...result, entry: { ...entry, value }, heard: { note: result.selected } };
 }
 
 function following(index: ScoreIndex, { replacements, selected }: EditResult): NoteAddress {

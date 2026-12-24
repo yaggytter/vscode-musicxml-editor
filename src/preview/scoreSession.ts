@@ -1,21 +1,20 @@
 import { createHash } from 'node:crypto';
-import { type Entry, perform } from '../edit/editor';
+import { type Entry, type Heard, moved, type Outcome, perform } from '../edit/editor';
 import type { Intent } from '../edit/intents';
 import { reject } from '../edit/rejection';
 import { applyReplacements, findNote, type Replacement } from '../edit/scoreDraft';
 import { trackOffset } from '../edit/trackOffset';
+import { Performance } from '../playback/performance';
 import { inspectSource } from '../score/inspectSource';
+import { drumSound, type MidiSound, partSounds } from '../score/midiSound';
 import { firstNote, noteAtOffset, noteRange } from '../score/navigate';
 import type { NoteAddress } from '../score/noteAddress';
 import { indexScore, type Range, type ScoreIndex } from '../score/scoreIndex';
 import type { PitchView } from './previewState';
 
 /** An action that was worked out but not written yet. */
-export interface Plan {
+export interface Plan extends Outcome {
   readonly source: string;
-  readonly replacements: readonly Replacement[];
-  readonly selected: NoteAddress;
-  readonly entry: Entry;
 }
 
 interface MeasurePlace {
@@ -106,7 +105,7 @@ export class ScoreSession {
     if (!selected) {
       const first = intent.type === 'move' ? firstNote(index) : undefined;
       if (!first) return reject('先に音符か休符を選んでください。');
-      return { source: this.source, replacements: [], selected: first, entry: this.entrySettings };
+      return { ...moved(first, this.entrySettings), source: this.source };
     }
     const outcome = perform(index, selected, view, this.entrySettings, intent);
     return { ...outcome, source: applyReplacements(this.source, outcome.replacements) };
@@ -121,6 +120,22 @@ export class ScoreSession {
     // A measure that held nothing but the deleted note has no neighbour to select.
     if (!this.selectedRange) this.address = undefined;
     return measures;
+  }
+
+  /** How a note or an instrument sounds. Undefined for rests. */
+  // Ontology: actionTypes.selectNote (REQ-031)
+  soundOf(heard: Heard): MidiSound | undefined {
+    const { index, selected } = this;
+    if (!index) return undefined;
+    if ('instrument' in heard) return selected && drumSound(index, selected.part, heard.instrument);
+    const { target, state } = findNote(index, heard.note);
+    return partSounds(index, heard.note.part)(target, state);
+  }
+
+  /** Reads the score as it is now, from the selected note on. */
+  // Ontology: actionTypes.startPlayback (REQ-030)
+  startPerformance(): Performance {
+    return new Performance(this.requireIndex(), this.selected);
   }
 
   /** Undo and redo of edits made in the score: only the measures they touch change. Undefined if they touch more. */
