@@ -1,0 +1,47 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - name: Verify tag matches package version
+        run: node -e "const expected='v'+require('./package.json').version;if(process.env.GITHUB_REF_NAME!==expected){throw new Error('Tag '+process.env.GITHUB_REF_NAME+' does not match '+expected)}"
+      - run: npm audit --omit=dev
+      - run: npm run verify
+      - run: xvfb-run -a npm run test:integration
+      - run: npm run package
+      - run: npx --no-install vsce ls --tree --no-dependencies
+      - name: Create checksums
+        run: sha256sum *.vsix > SHA256SUMS
+      - name: Upload immutable workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: vscode-musicxml-editor-${{ github.ref_name }}
+          path: |
+            *.vsix
+            SHA256SUMS
+          if-no-files-found: error
+      - name: Create draft GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          draft: true
+          generate_release_notes: true
+          files: |
+            *.vsix
+            SHA256SUMS
+          body: |
+            公開前に、添付した VSIX を新しい VS Code プロファイルで確認してください。手順は docs/release.md にあります。

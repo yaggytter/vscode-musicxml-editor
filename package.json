@@ -1,15 +1,25 @@
 {
   "name": "vscode-musicxml-editor",
   "displayName": "MusicXML Editor",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "description": "MusicXML を楽譜としてプレビューし、楽譜上のキーボード操作で編集し、内蔵の音源で鳴らす",
-  "publisher": "yaggytter",
+  "publisher": "AkihiroYAGASAKI",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/yaggytter/vscode-musicxml-editor.git"
   },
+  "bugs": {
+    "url": "https://github.com/yaggytter/vscode-musicxml-editor/issues"
+  },
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#172033",
+    "theme": "dark"
+  },
+  "preview": true,
+  "pricing": "Free",
   "categories": [
     "Visualization",
     "Other"
@@ -79,6 +89,8 @@
     "typecheck": "tsc -p .",
     "test": "vitest run src",
     "test:integration": "npm run build && node test/integration/run.mjs",
+    "validate:release": "node scripts/validate-release.mjs",
+    "verify": "npm run typecheck && npm test && npm run ontology:check && npm run ontology:trace && npm run ontology:coverage && npm run validate:release",
     "ontology:check": "oont validate --strict ontology",
     "ontology:trace": "oont trace --strict ontology --code src",
     "ontology:coverage": "oont coverage --strict ontology --code src",
