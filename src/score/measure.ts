@@ -133,10 +133,12 @@ export function isNote(item: PlacedItem): item is PlacedNote {
 
 /** The note and the members of its chord, in document order. */
 export function chordOf(items: readonly PlacedItem[], index: number): readonly PlacedNote[] {
+  // A direction may stand between the notes of a chord.
+  const isBetween = (item: PlacedItem | undefined) => item !== undefined && !item.note && item.name !== 'backup' && item.name !== 'forward';
   let first = index;
-  while (first > 0 && items[first]?.note?.isChordMember) first -= 1;
+  while (first > 0 && (items[first]?.note?.isChordMember || isBetween(items[first]))) first -= 1;
   let last = first + 1;
-  while (items[last]?.note?.isChordMember) last += 1;
+  while (items[last]?.note?.isChordMember || isBetween(items[last])) last += 1;
   return items.slice(first, last).filter(isNote);
 }
 

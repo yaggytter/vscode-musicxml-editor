@@ -103,7 +103,8 @@ export class ScoreView {
     // An older score must not replace the pages that show newer edits.
     if (result.revision === this.latest?.revision) {
       this.excerpts.cancel();
-      this.pages.reset(result.pageCount, result.revision);
+      // A score that could not be read leaves the drawings of the one before it.
+      this.pages.reset(result.pageCount, result.sourceState === 'readable' ? result.revision : undefined);
       if (this.isSeeking && this.selected) this.client.locate(this.selected);
     }
     this.send({ type: 'loaded', ...result });

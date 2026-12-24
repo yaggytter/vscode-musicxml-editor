@@ -66,6 +66,12 @@ function overlaps(index: ScoreIndex, { part, measure }: NoteAddress): number {
   }, 0);
 }
 
+/** Starts of slurs without their stops, or the other way round. No edit may change this. */
+function slurBalance({ source }: ScoreIndex): number {
+  const count = (type: string) => [...source.matchAll(new RegExp(`<slur\\b[^>]*\\btype="${type}"`, 'g'))].length;
+  return count('start') - count('stop');
+}
+
 function danglingTies(index: ScoreIndex, address: NoteAddress): number {
   return [-1, 0, 1].reduce((sum, offset) => {
     const measure = address.measure + offset;
@@ -138,6 +144,7 @@ function check(before: ScoreIndex, after: ScoreIndex, at: NoteAddress, label: st
   const [oldEdges, newEdges] = [edges(old.get(voice ?? '')), edges(now.get(voice ?? ''))];
   expect(newEdges[0], label).toBe(oldEdges[0]);
   expect(Number(newEdges[1]), label).toBeGreaterThanOrEqual(Number(oldEdges[1]));
+  expect(slurBalance(after), `${label}, slurs`).toBe(slurBalance(before));
   expect(overlaps(after, at), `${label}, overlaps`).toBeLessThanOrEqual(overlaps(before, at));
   expect(danglingTies(after, at), `${label}, ties`).toBeLessThanOrEqual(danglingTies(before, at));
   expect(brokenBeams(after, at), `${label}, beams`).toBeLessThanOrEqual(brokenBeams(before, at));

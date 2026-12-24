@@ -33,7 +33,7 @@ export class PageList {
   }
 
   /** Shows a newly loaded score. Old pages stay visible until their replacement arrives. */
-  reset(pageCount: number, revision: number): void {
+  reset(pageCount: number, revision = this.loadedRevision): void {
     this.loadedRevision = revision;
     for (const { element } of this.pages.slice(pageCount)) {
       this.observer.unobserve(element);
@@ -46,6 +46,8 @@ export class PageList {
     kept.forEach((page, index) => {
       page.isAhead = false;
       if (this.near.has(page.element)) this.requestPage(index + 1);
+      // Its old notes must not be taken for new ones.
+      else page.element.replaceChildren();
     });
     for (const { element } of added) this.observer.observe(element);
   }

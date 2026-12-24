@@ -128,6 +128,10 @@ export class ScoreSession {
     const { index } = this;
     const { selected } = this;
     if (!index || !replacements.every(({ start, end }) => placesOf(index, start, end).length > 0)) return undefined;
+    const next = indexScore(source);
+    // When measures come or go, the numbers of all later ones change.
+    const hasSameMeasures = next.parts.length === index.parts.length && next.parts.every((part, number) => part.measures.length === index.parts[number]?.measures.length);
+    if (!hasSameMeasures) return undefined;
     const measures = this.replaceMeasures(source, replacements, revision);
     const now = this.index;
     this.anchor = undefined;

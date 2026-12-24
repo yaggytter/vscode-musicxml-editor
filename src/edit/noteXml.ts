@@ -1,4 +1,4 @@
-import type { Item, NoteInfo, PlacedItem } from '../score/measure';
+import type { Item, PlacedNote } from '../score/measure';
 import { NOTE_ORDER, noteStyle } from '../score/measure';
 import type { Pitch } from '../score/transposition';
 import { formatElement, parseElement, setChild, setChildren } from '../score/xmlTree';
@@ -90,12 +90,9 @@ export function newItem(items: readonly Item[], xml: string): Item {
   return { name: parseElement(xml).name, lead, xml: formatElement(xml, style) };
 }
 
-export function restXml(duration: number, value: NoteValue, like: NoteInfo, hasStaff: boolean): string {
-  return `<note><rest/><duration>${duration}</duration><voice>${like.voice}</voice><type>${value.name}</type>${'<dot/>'.repeat(
+export function restXml(duration: number, value: NoteValue, like: PlacedNote): string {
+  const cue = children(like.xml, 'cue').join('');
+  return `<note>${cue}<rest/><duration>${duration}</duration><voice>${like.note.voice}</voice><type>${value.name}</type>${'<dot/>'.repeat(
     value.dots,
-  )}${hasStaff ? `<staff>${like.staff}</staff>` : ''}</note>`;
-}
-
-export function hasStaff({ xml }: PlacedItem): boolean {
-  return children(xml, 'staff').length > 0;
+  )}${children(like.xml, 'staff').length > 0 ? `<staff>${like.note.staff}</staff>` : ''}</note>`;
 }

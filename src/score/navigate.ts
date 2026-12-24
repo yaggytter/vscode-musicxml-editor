@@ -121,7 +121,10 @@ export function noteAtOffset(index: ScoreIndex, offset: number): NoteAddress | u
   const part = index.parts.findIndex(({ start, end }) => start <= offset && offset < end);
   const measures = index.parts[part]?.measures ?? [];
   const measure = measures.findIndex(({ start, end }) => start <= offset && offset < end);
-  const note = noteRanges(index, part, measure).findIndex(({ start, end }) => start <= offset && offset <= end);
+  const ranges = noteRanges(index, part, measure);
+  // Without white space between notes, the end of one is the start of the next.
+  const inside = ranges.findIndex(({ start, end }) => start <= offset && offset < end);
+  const note = inside >= 0 ? inside : ranges.findIndex(({ end }) => offset === end);
   return note < 0 ? undefined : { part, measure, note };
 }
 

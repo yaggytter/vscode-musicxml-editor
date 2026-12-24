@@ -5,12 +5,13 @@ import type { ScoreIndex } from '../score/scoreIndex';
 import type { Pitch } from '../score/transposition';
 import { childText, escapeXml, parseElement, setChildren } from '../score/xmlTree';
 import { fixAccidentals } from './accidentals';
-import { rebeam } from './beams';
+import { rebeam, rebeamGraces } from './beams';
 import { changeLength, cutTie, cutTieBeyond, requireResizable } from './changeLength';
 import type { NoteValue } from './noteValue';
 import { children, mapNotations, newItem, notationsOf, addNotations, pitchXml, set, toRest, withSound } from './noteXml';
 import { reject } from './rejection';
 import { type EditResult, findNote, type NoteContext, noteNumber, readMeasure, replaceMeasure, type Replacement } from './scoreDraft';
+import { moveSlurEnds } from './slurs';
 import { addressOf, tiedChain, tiedNote } from './ties';
 
 const LOWEST_OCTAVE = 0;
@@ -59,8 +60,15 @@ export function changePercussionInstrument(
   if (!target.note.instrument) reject('この音符には打楽器の指定がないため、切り替えられません。');
   requireOwnInstrument(instrument, instruments);
   if (chord.some((item) => item !== target && item.note.instrument === instrument.id)) reject('同じ打楽器の音が、ここにすでにあります。');
-  const items = replaceItem(measure.items, target.index, (xml) => withInstrument(xml, instrument));
-  return { replacements: replaceMeasure(index, address.part, address.measure, items), selected: address };
+  const chain = tiedChain(index, address);
+  const replacements = [...new Set(chain.map((item) => item.measure))].flatMap((number) => {
+    const items = number === address.measure ? measure.items : (readMeasure(index, address.part, number)?.items ?? []);
+    const changed = chain.filter((item) => item.measure === number).map(({ note }) => note);
+    const isChanged = (position: number) => items[position]?.name === 'note' && changed.includes(noteNumber(items, position));
+    return replaceMeasure(index, address.part, number, items.map((item, position) =>
+      isChanged(position) ? { ...item, xml: withInstrument(item.xml, instrument) } : item));
+  });
+  return { replacements, selected: address };
 }
 
 // Ontology: actionTypes.changeDuration (REQ-022, NFR-001)
@@ -149,13 +157,20 @@ function restInPlace({ measure, target }: NoteContext): readonly Item[] {
 }
 
 function removeGrace({ measure, target }: NoteContext): { items: readonly Item[]; selected: number } {
-  return { items: measure.items.toSpliced(target.index, 1), selected: target.index };
+  const { voice } = target.note;
+  const left = measure.items.toSpliced(target.index, 1);
+  const slurred = moveSlurEnds(left, notationsOf(target.xml, 'slur'), voice, target.index);
+  return { items: rebeamGraces(slurred, voice, target.index), selected: target.index };
 }
 
 function removeMember({ measure, target, chord }: NoteContext): { items: readonly Item[]; selected: number } {
   const [first, second] = chord;
   if (!first || !second || target !== first && target.index !== first.index) {
-    return { items: measure.items.toSpliced(target.index, 1), selected: target.index - 1 };
+    // A slur belongs to the whole chord, wherever it is written.
+    const slurs = notationsOf(target.xml, 'slur');
+    const head = first?.index ?? target.index - 1;
+    const items = replaceItem(measure.items, head, (xml) => addNotations(xml, slurs)).toSpliced(target.index, 1);
+    return { items, selected: chord.findLast(({ index }) => index < target.index)?.index ?? head };
   }
   // The first note carries what belongs to the whole chord, so the next one takes its place there.
   const promoted = takeOver(first.xml, second.xml);
@@ -209,11 +224,12 @@ function withVoiceStem(items: readonly Item[], index: number): readonly Item[] {
 function joinChord(index: ScoreIndex, context: NoteContext, sound: string, finish: (xml: string) => string, pitch?: Pitch): EditResult {
   const { address, chord, measure, target, startState } = context;
   const last = chord.at(-1) ?? target;
-  const kept = ['grace', 'duration', 'voice', 'type', 'dot', 'time-modification', 'stem', 'staff'];
+  const kept = ['grace', 'cue', 'duration', 'voice', 'type', 'dot', 'time-modification', 'stem', 'staff'];
   const source = chord[0]?.xml ?? target.xml;
   const parts = kept.flatMap((name) => children(source, name));
-  const [grace, others] = [parts.filter((xml) => /^<grace\b/.test(xml)), parts.filter((xml) => !/^<grace\b/.test(xml))];
-  const xml = finish(`<note>${grace.join('')}<chord/>${sound}${others.join('')}</note>`);
+  const isFront = (part: string) => /^<(?:grace|cue)\b/.test(part);
+  const [front, others] = [parts.filter(isFront), parts.filter((part) => !isFront(part))];
+  const xml = finish(`<note>${front.join('')}<chord/>${sound}${others.join('')}</note>`);
   const at = last.index + 1;
   const items = measure.items.toSpliced(at, 0, newItem(measure.items, xml));
   const fixed = pitch ? fixAccidentals(items, target.note.staff, [pitch], at, startState) : items;

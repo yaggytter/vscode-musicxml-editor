@@ -1,4 +1,4 @@
-import type { NoteAddress } from '../score/noteAddress';
+import { type NoteAddress, noteId } from '../score/noteAddress';
 import { isNote, type Item, type NoteInfo, place, type PlacedNote } from '../score/measure';
 import type { ScoreIndex } from '../score/scoreIndex';
 import { noteNumber, readMeasure } from './scoreDraft';
@@ -12,11 +12,17 @@ export function tiedNote(index: ScoreIndex, address: NoteAddress, direction: Dir
   const from = notes[address.note];
   if (!from || !(direction === 'next' ? from.note.tiesTo : from.note.tiesFrom)) return undefined;
 
-  const isPartner = ({ note }: PlacedNote) =>
-    (direction === 'next' ? note.tiesFrom : note.tiesTo) && note.voice === from.note.voice && isSameSound(note, from.note);
-  const here = notes.find((other) =>
-    other !== from && isPartner(other) && (direction === 'next' ? other.onset === from.end : other.end === from.onset),
-  );
+  const isPartner = ({ note }: PlacedNote) => (direction === 'next' ? note.tiesFrom : note.tiesTo) && isSameSound(note, from.note);
+  // A tie normally stays in its voice, but may also cross to another one.
+  const pick = (candidates: readonly PlacedNote[]) =>
+    candidates.find(({ note }) => note.voice === from.note.voice) ?? candidates.find(({ note }) => note.staff === from.note.staff);
+  // Grace notes take no time, so their order decides.
+  const isBeside = (other: PlacedNote) =>
+    direction === 'next'
+      ? other.onset === from.end && (other.onset > from.onset || other.index > from.index)
+      : other.end === from.onset && (from.onset > other.onset || other.index < from.index);
+  const beside = notes.filter((other) => other !== from && isPartner(other) && isBeside(other));
+  const here = pick(direction === 'next' ? beside : beside.toReversed());
   const found = (measure: number, note: PlacedNote | undefined, all: readonly PlacedNote[]) =>
     note && { part: address.part, measure, note: all.indexOf(note) };
   if (here) return found(address.measure, here, notes);
@@ -26,8 +32,8 @@ export function tiedNote(index: ScoreIndex, address: NoteAddress, direction: Dir
   const beyond = address.measure + (direction === 'next' ? 1 : -1);
   const others = place(readMeasure(index, address.part, beyond)?.items ?? []).filter(isNote);
   const partner = direction === 'next'
-    ? others.find((other) => other.onset === 0 && isPartner(other))
-    : others.findLast(isPartner);
+    ? pick(others.filter((other) => other.onset === 0 && isPartner(other)))
+    : pick(others.filter(isPartner).toReversed());
   return found(beyond, partner, others);
 }
 
@@ -35,8 +41,10 @@ export function tiedNote(index: ScoreIndex, address: NoteAddress, direction: Dir
 export function tiedChain(index: ScoreIndex, address: NoteAddress): readonly NoteAddress[] {
   const follow = (direction: Direction): readonly NoteAddress[] => {
     const chain: NoteAddress[] = [];
+    const seen = new Set([noteId(address)]);
     let next = tiedNote(index, address, direction);
-    while (next) {
+    while (next && !seen.has(noteId(next))) {
+      seen.add(noteId(next));
       chain.push(next);
       next = tiedNote(index, next, direction);
     }

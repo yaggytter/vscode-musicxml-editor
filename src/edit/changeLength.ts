@@ -7,9 +7,10 @@ import { fixAccidentals } from './accidentals';
 import { rebeam } from './beams';
 import { changesDivisions, finerFactor, refineMeasure, restoreDivisions } from './divisions';
 import { type NoteValue, quartersOf, splitForNotes, splitForRests, valueOf } from './noteValue';
-import { addNotations, children, hasStaff, newItem, notationsOf, pitchXml, restXml, set, withLength, withoutTie } from './noteXml';
+import { addNotations, children, newItem, notationsOf, pitchXml, restXml, set, withLength, withoutTie } from './noteXml';
 import { reject } from './rejection';
 import { type NoteContext, readMeasure, replaceMeasure, type Replacement } from './scoreDraft';
+import { dropSlurs, pairSlurs } from './slurs';
 import { tiedNote } from './ties';
 
 const NOT_CONTIGUOUS = 'この長さには変えられません。長さの変わる範囲が、同じ声部の音符と休符だけで続いていません。';
@@ -21,6 +22,8 @@ const FIXED_IN_TIME = ['attributes', 'sound', 'figured-bass'];
 interface Output extends Item {
   /** Position in the original measure, to find tie partners. */
   readonly from?: number;
+  /** The only side on which a piece of a split note is tied to other notes. */
+  readonly tieSide?: 'start' | 'stop';
 }
 
 export interface Lengthened {
@@ -46,6 +49,7 @@ export function changeLength(index: ScoreIndex, context: NoteContext, value: Not
   const head = placed[target.index + (measure.length - context.measure.items.length)] as PlacedNote;
   const chord = chordOf(placed, head.index);
   const first = chord[0] ?? head;
+  requireTogether(chord);
   const length = wanted * factor;
   const old = first.note.duration;
   const end = first.onset + length;
@@ -71,11 +75,12 @@ function isAlready(value: NoteValue, { target, startState }: NoteContext): boole
 }
 
 /** The length the measure may be filled to: the time signature, or the real length of a pickup. */
-function measureLength({ measure, placed, startState }: NoteContext, factor: number): number {
+function measureLength({ address, measure, placed, startState }: NoteContext, factor: number): number {
   const content = Math.max(0, ...placed.map(({ end }) => end));
   const { time, divisions } = startState;
-  const isPickup = /\simplicit\s*=\s*["']yes["']/.test(measure.open);
+  const isMarked = /\simplicit\s*=\s*["']yes["']/.test(measure.open);
   const nominal = time ? (time.beats * 4 * divisions) / time.beatType : content;
+  const isPickup = isMarked || (address.measure === 0 && content < nominal);
   return factor * (isPickup ? content : Math.max(nominal, content));
 }
 
@@ -94,6 +99,8 @@ function keep(item: PlacedItem): Output {
 /** Collects what one rewrite removes, so that ties and slurs can be put right at the end. */
 class Rewrite {
   readonly removed: PlacedNote[] = [];
+  /** Rests made of deleted notes can still hold ends of slurs. */
+  private readonly rewrittenRests: PlacedNote[] = [];
   /** Notes whose tie to the next note no longer holds, though they stay. */
   private readonly loosened: PlacedNote[] = [];
 
@@ -135,6 +142,7 @@ class Rewrite {
       } else if (item.note) {
         const chord = item.note.isGrace ? [item as PlacedNote] : chordOf(rest, position);
         if (item.note.voice !== first.note.voice) reject(NOT_CONTIGUOUS);
+        requireTogether(chord);
         if (item.note.isInTuplet) reject('この長さには変えられません。連符に重なります。');
         if (item.note.duration > left) output.push(...this.trim(chord, end, item.note.duration - left));
         else this.removed.push(...chord);
@@ -152,7 +160,10 @@ class Rewrite {
   /** Cuts the start off a chord or rest, and ties the pieces when one value cannot write what is left. */
   private trim(chord: readonly PlacedNote[], onset: number, length: number): readonly Output[] {
     const first = chord[0] as PlacedNote;
-    if (first.note.kind === 'rest') return this.rests(first, onset, length);
+    if (first.note.kind === 'rest') {
+      this.rewrittenRests.push(first);
+      return this.rests(first, onset, length);
+    }
     const pieces = splitForNotes(length / this.state.divisions) ?? reject(NOT_WRITABLE);
     return pieces.flatMap((piece, position) =>
       chord.map((item): Output => {
@@ -160,10 +171,10 @@ class Rewrite {
         const duration = quartersOf(piece) * this.state.divisions;
         if (position === 0) {
           const xml = withLength(isLast || !item.note.tiesTo ? item.xml : withoutTie(item.xml, 'start'), duration, piece);
-          return { ...keep(item), xml: isLast ? xml : tied(xml, false, true) };
+          return { ...keep(item), xml: isLast ? xml : tied(xml, false, true), ...(!isLast && { tieSide: 'stop' as const }) };
         }
         const xml = tied(plainCopy(item, duration, piece), true, !isLast || item.note.tiesTo);
-        return { ...newItem(this.placed, xml), ...(isLast ? { from: item.index } : {}) };
+        return { ...newItem(this.placed, xml), ...(isLast && { from: item.index, tieSide: 'start' as const }) };
       }),
     );
   }
@@ -171,26 +182,16 @@ class Rewrite {
   private rests(like: PlacedNote, onset: number, length: number): readonly Output[] {
     const { divisions } = this.state;
     const values = splitForRests(length / divisions, onset / divisions) ?? reject(NOT_WRITABLE);
-    return values.map((value) => newItem(this.placed, restXml(quartersOf(value) * divisions, value, like.note, hasStaff(like))));
+    return values.map((value) => newItem(this.placed, restXml(quartersOf(value) * divisions, value, like)));
   }
 
   /** Slurs that began or ended on removed notes move to the note that took their time. */
   withSlurs(group: readonly Output[]): readonly Output[] {
-    const slurs = this.removed.flatMap(({ xml }) => notationsOf(xml, 'slur'));
-    const attribute = (xml: string, name: string) => parseElement(xml).attributes[name];
-    const own = group.flatMap(({ xml }) => notationsOf(xml, 'slur'));
-    const isWhole = (slur: string) =>
-      [...own, ...slurs].some((other) =>
-        attribute(other, 'number') === attribute(slur, 'number') && attribute(other, 'type') !== attribute(slur, 'type'));
-    const moved = slurs.filter((slur) => !isWhole(slur));
     const [first, ...others] = group;
-    if (!first || slurs.length === 0) return group;
-    // A slur that started here and ended on a removed note is gone as a whole.
-    const isEnded = (slur: string) =>
-      slurs.some((other) => attribute(other, 'number') === attribute(slur, 'number') && attribute(other, 'type') === 'stop') &&
-      attribute(slur, 'type') === 'start';
-    const xml = own.some(isEnded) ? dropSlurs(first.xml, isEnded) : first.xml;
-    return [{ ...first, xml: addNotations(xml, moved) }, ...others];
+    const taken = [...this.removed, ...this.rewrittenRests].flatMap(({ xml }) => notationsOf(xml, 'slur'));
+    if (!first || taken.length === 0) return group;
+    const { closed, open } = pairSlurs(notationsOf(first.xml, 'slur'), taken);
+    return [{ ...first, xml: addNotations(dropSlurs(first.xml, closed), open) }, ...others];
   }
 
   /** Removes the other ends of ties that lost a note, here and in the measures next to this one. */
@@ -212,7 +213,8 @@ class Rewrite {
     const noteItems = this.placed.filter(({ name }) => name === 'note');
     const own = cuts.filter(({ address }) => address.measure === this.address.measure);
     const cleaned = items.map((item): Item => {
-      const types = own.filter(({ address }) => item.from !== undefined && noteItems[address.note]?.index === item.from);
+      const types = own.filter(({ address, type }) =>
+        item.from !== undefined && noteItems[address.note]?.index === item.from && (!item.tieSide || item.tieSide === type));
       return { name: item.name, lead: item.lead, xml: types.reduce((xml, { type }) => withoutTie(xml, type), item.xml) };
     });
     const touched = new Map<number, readonly Item[]>();
@@ -223,6 +225,12 @@ class Rewrite {
     }
     return { items: cleaned, touched };
   }
+}
+
+/** Items between the notes of a chord have no clear place once the chord changes. */
+function requireTogether(chord: readonly PlacedNote[]): void {
+  const [first, last] = [chord[0], chord.at(-1)];
+  if (first && last && last.index - first.index >= chord.length) reject(NOT_CONTIGUOUS);
 }
 
 export function cutTie(items: readonly Item[], note: number, type: 'start' | 'stop'): readonly Item[] {
@@ -240,10 +248,6 @@ export function cutTieBeyond(index: ScoreIndex, { part, measure, note }: NoteAdd
   const info = place(cut).filter(isNote)[note]?.note;
   if (type === 'start' || !info?.pitch) return cut;
   return fixAccidentals(cut, info.staff, [info.pitch], undefined, stateBeforeMeasure(index, part, measure));
-}
-
-function dropSlurs(xml: string, isDropped: (slur: string) => boolean): string {
-  return notationsOf(xml, 'slur').filter(isDropped).reduce((result, slur) => result.replace(slur, ''), xml);
 }
 
 function withDuration(item: PlacedItem, duration: number): string {
