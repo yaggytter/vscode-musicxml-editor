@@ -77,26 +77,32 @@ function sendIntent(intent: Intent): void {
 
 /** The keyboard edits the selected note. Keys without a meaning here go on to VS Code. */
 function bindEditing(): void {
-  viewport.addEventListener('keydown', (event) => {
-    if (event.isComposing) return;
+  // Opened from its tab, the preview has the focus but none of its elements does.
+  document.addEventListener('keydown', (event) => {
+    const isInToolbar = event.target instanceof Element && event.target.closest('.toolbar') !== null;
+    if (event.isComposing || isInToolbar) return;
     const intent = intentOf(event);
     if (!intent) return;
     event.preventDefault();
     event.stopPropagation();
     sendIntent(intent);
   });
-  const fromToolbar = (intent: Intent) => {
-    sendIntent(intent);
-    viewport.focus();
-  };
   for (const button of lengthButtons) {
-    button.addEventListener('click', () => fromToolbar({ type: 'length', name: button.dataset.length as NoteValueName }));
+    button.addEventListener('click', () => sendIntent({ type: 'length', name: button.dataset.length as NoteValueName }));
   }
-  dot.addEventListener('click', () => fromToolbar({ type: 'dot' }));
-  instrumentSelect.addEventListener('change', () => fromToolbar({ type: 'instrument', id: instrumentSelect.value }));
+  dot.addEventListener('click', () => sendIntent({ type: 'dot' }));
+  instrumentSelect.addEventListener('change', () => {
+    sendIntent({ type: 'instrument', id: instrumentSelect.value });
+    viewport.focus();
+  });
 }
 
 function bindToolbar(): void {
+  // After a click the keyboard works on the score again. Keyboard users stay on the button.
+  document.querySelector('.toolbar')?.addEventListener('click', (event) => {
+    const isByMouse = event instanceof MouseEvent && event.detail > 0;
+    if (isByMouse && event.target instanceof Element && event.target.closest('button')) viewport.focus();
+  });
   const changeZoom = (percent: number | undefined) => {
     if (percent !== undefined) vscode.postMessage({ type: 'changeZoom', zoomPercent: percent });
   };
