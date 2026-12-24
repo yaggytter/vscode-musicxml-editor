@@ -45,6 +45,8 @@ export function playOrder(index: ScoreIndex): readonly number[] {
     if (!mark) break;
     if (mark.startsRepeat && measure !== sectionStart) [sectionStart, pass] = [measure, 1];
     if (ending && !ending.isLast && (hasJumped || !ending.numbers.includes(pass))) {
+      // Without a bracket for the last pass, the section ends here.
+      if (ending.closes && !endings[measure + 1]) [sectionStart, pass] = [measure + 1, 1];
       measure += 1;
       continue;
     }
@@ -104,14 +106,24 @@ function attributeOf(tail: string, name: string): string | undefined {
 /** The ending bracket over each measure, if any. */
 function findEndings(marks: readonly Marks[]): readonly (Ending | undefined)[] {
   let open: readonly number[] | undefined;
+  let isFirst = true;
+  let isInside = false;
   return marks.map((mark, measure): Ending | undefined => {
     const numbers = mark.endingStart ?? open;
-    if (!numbers) return undefined;
+    if (!numbers) {
+      isInside = false;
+      return undefined;
+    }
+    if (!open) isFirst = !isInside;
+    isInside = true;
     const next = marks[measure + 1];
     const closes = mark.endingStops || !next || next.endingStart !== undefined;
     open = closes ? undefined : numbers;
     const end = closes ? measure : marks.findIndex((later, at) => at > measure && (later.endingStops || marks[at + 1]?.endingStart !== undefined));
-    return { numbers, closes, isLast: end < 0 || marks[end + 1]?.endingStart === undefined };
+    const isFollowed = end >= 0 && marks[end + 1]?.endingStart !== undefined;
+    // Some scores have a bracket for the first ending only. It is left out on the last pass.
+    const isAlone = isFirst && end >= 0 && marks[end]?.plays !== undefined;
+    return { numbers, closes, isLast: !isFollowed && !isAlone };
   });
 }
 

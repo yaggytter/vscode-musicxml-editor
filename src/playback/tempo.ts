@@ -21,12 +21,22 @@ export function mayChangeTempo(xml: string): boolean {
 }
 
 // Ontology: actionTypes.startPlayback (REQ-030)
-export function tempoChanges(items: readonly PlacedItem[], quarters: (position: number) => number): readonly TempoChange[] {
+/** Takes items that are placed in quarter notes. Offsets are in divisions. */
+export function tempoChanges(items: readonly PlacedItem[], divisions: number): readonly TempoChange[] {
   return items.flatMap(({ name, xml, onset }) => {
     if ((name !== 'direction' && name !== 'sound') || !mayChangeTempo(xml)) return [];
-    const tempo = tempoOf(parseElement(xml));
-    return tempo !== undefined && tempo >= MIN_TEMPO && tempo <= MAX_TEMPO ? [{ onset: quarters(onset), tempo }] : [];
+    const element = parseElement(xml);
+    const tempo = tempoOf(element);
+    return tempo !== undefined && tempo >= MIN_TEMPO && tempo <= MAX_TEMPO ? [{ onset: Math.max(0, onset + offsetOf(element) / divisions), tempo }] : [];
   });
+}
+
+/** The offset of a mark only moves its sound when the file says so. */
+function offsetOf(element: XmlElement): number {
+  const own = child(element, 'offset');
+  const inSound = child(element, 'sound');
+  const offset = (inSound && child(inSound, 'offset')) ?? (element.name === 'sound' || own?.attributes.sound === 'yes' ? own : undefined);
+  return Number(offset?.text) || 0;
 }
 
 function tempoOf(element: XmlElement): number | undefined {

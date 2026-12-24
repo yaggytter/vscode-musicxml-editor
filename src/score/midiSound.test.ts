@@ -31,6 +31,13 @@ describe('REQ-030 startPlayback: what notes sound like', () => {
     expect(Object.fromEntries(Object.keys(names).map((name) => [name, named(name)]))).toEqual(names);
   });
 
+  it('chooses the program by the name of the instrument that a note names', () => {
+    const instrument = (id: string, name: string) => `<score-instrument id="${id}"><instrument-name>${name}</instrument-name></score-instrument>`;
+    const definition = `<part-name>Reeds</part-name>${instrument('I1', 'Flute')}${instrument('I2', 'Alto Saxophone')}`;
+    expect(soundOf(definition, note('C4', 4, '<instrument id="I2"/>'))?.program).toBe(66);
+    expect(soundOf(definition, note('C4', 4))?.program).toBe(74);
+  });
+
   it('sounds transposing instruments at their real pitch, octaves included', () => {
     const transpose = (xml: string) => `<attributes><transpose>${xml}</transpose></attributes>${note('C4', 4)}`;
     expect(soundOf('<part-name>Clarinet</part-name>', transpose('<diatonic>-1</diatonic><chromatic>-2</chromatic>'))?.key).toBe(58);

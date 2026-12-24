@@ -1,5 +1,5 @@
 import { readMeasure } from '../edit/scoreDraft';
-import { isNote, place } from '../score/measure';
+import { isNote, type Item, place, type PlacedItem } from '../score/measure';
 import { type MidiSound, partSounds, type SoundOf } from '../score/midiSound';
 import { type NoteAddress, noteId } from '../score/noteAddress';
 import { foldAttributes, type PartState, stateBeforeMeasure } from '../score/partState';
@@ -31,6 +31,8 @@ interface BarNote {
   readonly part: number;
   readonly onset: number;
   readonly length: number;
+  /** Nothing follows in the measure of its own part. */
+  readonly isAtEnd: boolean;
   readonly tiesTo: boolean;
   readonly tiesFrom: boolean;
   readonly sound: MidiSound;
@@ -48,6 +50,8 @@ interface PlayedBar extends Bar {
 }
 
 const EPSILON = 1e-6;
+/** Triplets are often rounded to whole divisions. */
+const TIE_TOLERANCE = 0.02;
 const FOUR_FOUR = 4;
 
 /** Reads a score measure by measure as it is played, so that long scores start at once. */
@@ -116,13 +120,14 @@ export class Performance {
       total += this.seconds(current, note.onset, note.onset + note.length);
       if (!note.tiesTo || note.length <= 0) break;
       const end: number = note.onset + note.length;
-      const crosses: boolean = end >= current.length - EPSILON;
-      if (crosses) at += 1;
-      current = crosses ? this.barAt(at) : current;
-      const onset = crosses ? 0 : end;
+      // Another part can have a longer measure, so the part itself says where its measure ends.
+      const isAtEnd: boolean = note.isAtEnd;
+      if (isAtEnd) at += 1;
+      current = isAtEnd ? this.barAt(at) : current;
+      const onset: number = isAtEnd ? 0 : end;
       note = current?.notes.find(
         (next) =>
-          next.tiesFrom && next.part === first.part && next.sound.key === first.sound.key && Math.abs(next.onset - onset) < EPSILON && !this.covered.has(`${at} ${next.id}`),
+          next.tiesFrom && next.part === first.part && next.sound.key === first.sound.key && Math.abs(next.onset - onset) < TIE_TOLERANCE && !this.covered.has(`${at} ${next.id}`),
       );
       if (note) this.covered.add(`${at} ${note.id}`);
     }
@@ -166,12 +171,8 @@ export class Performance {
   }
 
   private onsetOf(address: NoteAddress): number {
-    const id = noteId(address);
-    const note = place(readMeasure(this.index, address.part, address.measure)?.items ?? []).filter(isNote)[address.note];
-    if (!note) return 0;
     // Rests are not among the notes to play, so the place is read from the measure.
-    const own = this.readBar(address.measure).notes.find((item) => item.id === id);
-    return own?.onset ?? note.onset / this.divisionsOf(address.part, address.measure);
+    return this.placedItems(address.part, address.measure).filter(isNote)[address.note]?.onset ?? 0;
   }
 
   private readBar(measure: number): Bar {
@@ -189,9 +190,8 @@ export class Performance {
   }
 
   private readPart(part: number, measure: number): Bar {
-    const items = place(readMeasure(this.index, part, measure)?.items ?? []);
-    const divisions = this.divisionsOf(part, measure);
-    const quarters = (position: number) => position / divisions;
+    const items = this.placedItems(part, measure);
+    const length = Math.max(0, ...items.map(({ end }) => end));
     const soundOf = this.sounds[part];
     let state = this.stateBefore(part, measure);
     let number = -1;
@@ -205,14 +205,15 @@ export class Performance {
       notes.push({
         id: noteId({ part, measure, note: number }),
         part,
-        onset: quarters(item.onset),
-        length: quarters(item.end - item.onset),
+        onset: item.onset,
+        length: item.end - item.onset,
+        isAtEnd: item.end >= length - TIE_TOLERANCE,
         tiesTo: item.note.tiesTo,
         tiesFrom: item.note.tiesFrom,
         sound,
       });
     }
-    return { length: quarters(Math.max(0, ...items.map(({ end }) => end))), changes: tempoChanges(items, quarters), notes };
+    return { length, changes: tempoChanges(items, positive(state.divisions)), notes };
   }
 
   private usualLength(measure: number): number {
@@ -220,9 +221,9 @@ export class Performance {
     return time ? (time.beats * FOUR_FOUR) / time.beatType : FOUR_FOUR;
   }
 
-  private divisionsOf(part: number, measure: number): number {
-    const own = this.stateBefore(part, measure + 1).divisions;
-    return own > 0 ? own : 1;
+  private placedItems(part: number, measure: number): readonly PlacedItem[] {
+    const items = readMeasure(this.index, part, measure)?.items ?? [];
+    return placeInQuarters(items, this.stateBefore(part, measure).divisions);
   }
 
   /** What the attributes say before a measure. Kept, since every measure builds on the one before. */
@@ -235,4 +236,24 @@ export class Performance {
     }
     return known[measure] as PartState;
   }
+}
+
+/** Places the items in quarter notes, also when the divisions change on the way. */
+function placeInQuarters(items: readonly Item[], startDivisions: number): readonly PlacedItem[] {
+  let divisions = positive(startDivisions);
+  let position = 0;
+  let chordOnset = 0;
+  return place(items).map((item) => {
+    if (item.name === 'attributes') divisions = positive(Number(/<divisions[^>]*>\s*([\d.]+)/.exec(item.xml)?.[1] ?? divisions));
+    const length = (item.end - item.onset) / divisions;
+    if (item.note?.isChordMember && !item.note.isGrace) return { ...item, onset: chordOnset, end: chordOnset + length };
+    const onset = position;
+    position += length;
+    if (item.note && !item.note.isGrace) chordOnset = onset;
+    return { ...item, onset, end: position };
+  });
+}
+
+function positive(divisions: number): number {
+  return divisions > 0 ? divisions : 1;
 }

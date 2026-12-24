@@ -22,6 +22,12 @@ describe('REQ-030 startPlayback: order of the measures', () => {
   it('starts a second section after the first one', () => expect(order(BAR + BACKWARD, BAR + BACKWARD)).toBe('1 1 2 2'));
   it('takes first and second endings', () =>
     expect(order(BAR, ending('1', BAR, true), ending('2', BAR, false), BAR, BAR + BACKWARD)).toBe('1 2 1 3 4 5 4 5'));
+  it('repeats when only the first ending has a bracket', () => {
+    expect(order(BAR, ending('1', BAR, true), BAR)).toBe('1 2 1 3');
+    expect(order(BAR, ending('1', BAR, true), BAR, BAR + BACKWARD, BAR)).toBe('1 2 1 3 4 3 4 5');
+  });
+  it('plays a second ending once although it has a repeat sign', () =>
+    expect(order(BAR, ending('1', BAR, true), ending('2', BAR, true), BAR)).toBe('1 2 1 3 4'));
   it('takes an ending for several passes', () => expect(order(BAR, ending('1, 2', BAR, true), ending('3', BAR, false))).toBe('1 2 1 2 1 3'));
   it('goes back to the start until Fine', () => expect(order(BAR, BAR + sound('fine="yes"'), BAR + sound('dacapo="yes"'))).toBe('1 2 3 1 2'));
   it('goes to the segno and on to the coda, with the last ending only', () =>

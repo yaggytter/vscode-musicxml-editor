@@ -30,6 +30,9 @@ export function partSounds(index: ScoreIndex, part: number): SoundOf {
   const midi = definition?.children.filter(({ name }) => name === 'midi-instrument') ?? [];
   const drums = new Map(percussionOf(index, part).map(({ id, midiKey }) => [id, midiKey]));
   const usualProgram = programOf(definition ? namesOf(definition) : []);
+  const programs = new Map(
+    definition?.children.filter(({ name }) => name === 'score-instrument').map((item) => [item.attributes.id, programOf([...instrumentNames(item), ...partNames(definition)])]),
+  );
   const midiOf = (id: string | undefined) => midi.find(({ attributes }) => attributes.id === id) ?? midi[0];
 
   return ({ note, xml }, state) => {
@@ -39,7 +42,7 @@ export function partSounds(index: ScoreIndex, part: number): SoundOf {
     if (note.pitch) {
       const { chromatic } = pitchOf(state.pitch, note.staff).declared;
       const program = instrument && childNumber(instrument, 'midi-program');
-      return { key: semitones(note.pitch) + MIDI_OCTAVE_SHIFT + chromatic, program: program ?? usualProgram, volume };
+      return { key: semitones(note.pitch) + MIDI_OCTAVE_SHIFT + chromatic, program: program ?? programs.get(note.instrument) ?? usualProgram, volume };
     }
     const known = drums.get(note.instrument ?? '');
     const key = known ?? usualKey(note.display?.step, note.display?.octave, childText(parseElement(xml), 'notehead'));
@@ -61,8 +64,13 @@ function volumeOf(midi: XmlElement | undefined): number {
 
 function namesOf(definition: XmlElement): readonly string[] {
   const instruments = definition.children.filter(({ name }) => name === 'score-instrument');
-  return [
-    ...instruments.flatMap((item) => [childText(item, 'instrument-name'), childText(item, 'instrument-sound')]),
-    childText(definition, 'part-name'),
-  ].flatMap((name) => name ?? []);
+  return [...instruments.flatMap(instrumentNames), ...partNames(definition)];
+}
+
+function instrumentNames(instrument: XmlElement): readonly string[] {
+  return [childText(instrument, 'instrument-name'), childText(instrument, 'instrument-sound')].flatMap((name) => name ?? []);
+}
+
+function partNames(definition: XmlElement): readonly string[] {
+  return [childText(definition, 'part-name')].flatMap((name) => name ?? []);
 }

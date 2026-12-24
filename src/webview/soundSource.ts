@@ -4,7 +4,8 @@ import type { MidiSound } from '../score/midiSound';
 const PITCHED_CHANNEL = 0;
 const DRUM_CHANNEL = 9;
 const MAX_VELOCITY = 127;
-const MASTER_VOLUME = 0.5;
+/** Keeps cymbals and a full orchestra from clipping. */
+const MASTER_VOLUME = 0.4;
 /** Enough for a full orchestra. The sound source drops the oldest notes beyond it. */
 const VOICES = 128;
 const START_TIMEOUT_MS = 2000;
@@ -25,9 +26,12 @@ export class SoundSource {
 
   /** Browsers keep audio off until the user has pressed a key or clicked in the page. */
   async start(): Promise<void> {
-    this.synth ??= new WebAudioTinySynth({ voices: VOICES });
+    if (!this.synth) {
+      this.synth = new WebAudioTinySynth({ voices: VOICES });
+      this.unmute();
+    }
     const context = this.synth.getAudioContext();
-    if (context.state === 'running') return;
+    // Also resumed while it runs, since a suspend may still be on its way.
     let timer: number | undefined;
     const timeout = new Promise<never>((_, fail) => {
       timer = window.setTimeout(() => fail(new Error('音声の出力を開始できません。')), START_TIMEOUT_MS);

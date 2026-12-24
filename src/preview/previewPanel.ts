@@ -91,6 +91,8 @@ export class PreviewPanel implements vscode.Disposable {
   receive(message: WebviewToHost): void {
     switch (message.type) {
       case 'ready':
+        // A webview that was loaded again knows nothing of the playing before.
+        this.endPlayback();
         this.refresh();
         break;
       case 'loaded':

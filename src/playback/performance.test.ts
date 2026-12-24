@@ -55,6 +55,23 @@ describe('REQ-030 startPlayback: when notes sound', () => {
     ]);
   });
 
+  it('follows divisions that change in the middle of a measure', () => {
+    const bars = [`${START}${note('C4', 2)}<attributes><divisions>2</divisions></attributes>${note('D4', 4)}`];
+    expect(times(play(score([{ bars }])))).toEqual([[60, 0, 1], [62, 1, 1]]);
+  });
+
+  it('keeps a tie over a barline when another part has a longer measure', () => {
+    const tied = [START + note('C4', 4, TIE.start), note('C4', 4, TIE.stop)];
+    const longer = [START + note('E4', 5), note('E4', 4)];
+    expect(times(play(score([{ bars: tied }, { bars: longer }]))).filter(([key]) => key === 60)).toEqual([[60, 0, 4], [60, 2.5, 0]]);
+  });
+
+  it('moves a tempo mark by its offset when that is meant for playing', () => {
+    const mark = (sound: string) => `<direction><direction-type><words>x</words></direction-type><offset${sound}>2</offset><sound tempo="60"/></direction>`;
+    expect(times(play(score([{ bars: [START + mark(' sound="yes"') + note('C4', 4)] }])))).toEqual([[60, 0, 3]]);
+    expect(times(play(score([{ bars: [START + mark('') + note('C4', 4)] }])))).toEqual([[60, 0, 4]]);
+  });
+
   it('gives a short first measure its own length', () => {
     expect(times(play(score([{ bars: [START + note('G4', 1), note('C5', 4)] }])))).toEqual([[67, 0, 0.5], [72, 0.5, 2]]);
   });
