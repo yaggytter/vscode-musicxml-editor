@@ -1,4 +1,3 @@
-import { SaxesParser } from 'saxes';
 import {
   forSoundingView,
   NO_TRANSPOSITION,
@@ -7,16 +6,7 @@ import {
   transposePitch,
   usualDiatonic,
 } from './transposition';
-
-interface Element {
-  readonly name: string;
-  readonly number: string | undefined;
-  /** Range of the content, without the element's own tags. */
-  readonly start: number;
-  end: number;
-  text: string;
-  readonly children: Element[];
-}
+import { child, childNumber as numberOf, walkUnits, type XmlElement } from './xmlTree';
 
 interface Patch {
   readonly start: number;
@@ -24,22 +14,21 @@ interface Patch {
   readonly text: string;
 }
 
-interface StaffPitch {
+export interface StaffPitch {
   readonly declared: Transposition;
   readonly effective: Transposition;
   readonly writtenFifths: number;
 }
 
 /** Pitch settings by staff number. ALL_STAVES holds those that name no staff. */
-type PartPitch = ReadonlyMap<string, StaffPitch>;
+export type PartPitch = ReadonlyMap<string, StaffPitch>;
 
 const ALL_STAVES = '';
 const START: StaffPitch = { declared: NO_TRANSPOSITION, effective: NO_TRANSPOSITION, writtenFifths: 0 };
 
-/** Elements handled as a whole when they close. They are not kept in their parents, to save memory. */
 const UNITS = new Set(['attributes', 'note', 'harmony']);
 
-const ACCIDENTALS = new Map([
+export const ACCIDENTALS = new Map([
   [-2, 'flat-flat'],
   [-1, 'flat'],
   [0, 'natural'],
@@ -55,66 +44,43 @@ const ACCIDENTALS = new Map([
  */
 // Ontology: actionTypes.changePitchView (REQ-004)
 export function toSoundingPitch(source: string): string {
-  const parser = new SaxesParser();
   const patches: Patch[] = [];
-  const stack: Element[] = [];
   let part: PartPitch = new Map();
-
-  const addText = (text: string) => {
-    const current = stack.at(-1);
-    if (current) current.text += text;
-  };
-  parser.on('text', addText);
-  parser.on('cdata', addText);
-  parser.on('opentag', ({ name, attributes }) => {
-    if (name === 'part') part = new Map();
-    const start = parser.position;
-    stack.push({ name, number: attributes.number, start, end: start, text: '', children: [] });
-  });
-  parser.on('closetag', ({ isSelfClosing }) => {
-    const element = stack.pop();
-    if (!element) return;
-    if (!isSelfClosing) element.end = source.lastIndexOf('</', parser.position - 1);
-
-    if (element.name === 'attributes') {
-      const change = changeAttributes(element, part);
-      part = change.part;
-      patches.push(...change.patches);
-    } else if (element.name === 'note' || element.name === 'harmony') {
-      const { effective } = pitchOf(part, child(element, 'staff')?.text.trim() ?? '1');
-      if (effective !== NO_TRANSPOSITION) {
-        patches.push(...(element.name === 'note' ? moveNote(element, effective) : moveHarmony(element, effective)));
+  walkUnits(source, UNITS, {
+    onOpen: (name) => {
+      if (name === 'part') part = new Map();
+    },
+    onUnit: (element) => {
+      if (element.name === 'attributes') {
+        const change = changeAttributes(element, part);
+        part = change.part;
+        patches.push(...change.patches);
+        return;
       }
-    } else if (stack.some(({ name }) => UNITS.has(name))) {
-      stack.at(-1)?.children.push(element);
-    }
+      const { effective } = pitchOf(part, child(element, 'staff')?.text.trim() ?? '1');
+      if (effective === NO_TRANSPOSITION) return;
+      patches.push(...(element.name === 'note' ? moveNote(element, effective) : moveHarmony(element, effective)));
+    },
   });
-  parser.write(source).close();
   return applyPatches(source, patches);
 }
 
-function child(element: Element, name: string): Element | undefined {
-  return element.children.find((candidate) => candidate.name === name);
-}
-
-function numberOf(element: Element, name: string): number | undefined {
-  const text = child(element, name)?.text.trim();
-  const value = text ? Number(text) : Number.NaN;
-  return Number.isFinite(value) ? value : undefined;
-}
-
-function pitchOf(part: PartPitch, staff: string): StaffPitch {
+export function pitchOf(part: PartPitch, staff: string): StaffPitch {
   return part.get(staff) ?? part.get(ALL_STAVES) ?? START;
 }
 
-function readTransposition(element: Element): Transposition {
+function readTransposition(element: XmlElement): Transposition {
   const chromatic = numberOf(element, 'chromatic') ?? 0;
   const diatonic = numberOf(element, 'diatonic') ?? usualDiatonic(chromatic);
   const octaves = numberOf(element, 'octave-change') ?? 0;
   return { diatonic: diatonic + octaves * 7, chromatic: chromatic + octaves * 12 };
 }
 
-function changeAttributes(attributes: Element, part: PartPitch): { part: PartPitch; patches: readonly Patch[] } {
+export function applyAttributes(attributes: XmlElement, part: PartPitch): PartPitch {
+  return changeAttributes(attributes, part).part;
+}
+
+function changeAttributes(attributes: XmlElement, part: PartPitch): { part: PartPitch; patches: readonly Patch[] } {
   const keys = attributes.children.filter(({ name }) => name === 'key');
   const transposes = attributes.children.filter(({ name }) => name === 'transpose');
   if (keys.length === 0 && transposes.length === 0) return { part, patches: [] };
@@ -125,10 +91,10 @@ function changeAttributes(attributes: Element, part: PartPitch): { part: PartPit
     const staves = number === undefined ? new Set([ALL_STAVES, ...next.keys()]) : [number];
     for (const staff of staves) next.set(staff, { ...pitchOf(next, staff), ...values });
   };
-  for (const transpose of transposes) change(transpose.number, { declared: readTransposition(transpose) });
+  for (const transpose of transposes) change(transpose.attributes.number, { declared: readTransposition(transpose) });
   for (const key of keys) {
     const fifths = numberOf(key, 'fifths');
-    if (fifths !== undefined) change(key.number, { writtenFifths: fifths });
+    if (fifths !== undefined) change(key.attributes.number, { writtenFifths: fifths });
   }
   const isKeyMissing = keys.length === 0;
   let insertedKeys = '';
@@ -144,10 +110,10 @@ function changeAttributes(attributes: Element, part: PartPitch): { part: PartPit
   return { part: next, patches: [...moveKeys(keys, next), ...insertAfterDivisions(attributes, insertedKeys)] };
 }
 
-function moveKeys(keys: readonly Element[], part: PartPitch): readonly Patch[] {
+function moveKeys(keys: readonly XmlElement[], part: PartPitch): readonly Patch[] {
   return keys.flatMap((key) => {
     const fifths = numberOf(key, 'fifths');
-    const { declared } = pitchOf(part, key.number ?? '1');
+    const { declared } = pitchOf(part, key.attributes.number ?? '1');
     const by = forSoundingView(declared);
     if (fifths === undefined || by === NO_TRANSPOSITION) return [];
     // Also drops <cancel>, which names the written key before this one.
@@ -155,14 +121,14 @@ function moveKeys(keys: readonly Element[], part: PartPitch): readonly Patch[] {
   });
 }
 
-function insertAfterDivisions(attributes: Element, text: string): readonly Patch[] {
+function insertAfterDivisions(attributes: XmlElement, text: string): readonly Patch[] {
   if (!text) return [];
   const divisions = child(attributes, 'divisions');
   const at = divisions ? divisions.end + '</divisions>'.length : attributes.start;
   return [{ start: at, end: at, text }];
 }
 
-function moveNote(note: Element, by: Transposition): readonly Patch[] {
+function moveNote(note: XmlElement, by: Transposition): readonly Patch[] {
   const pitch = child(note, 'pitch');
   const step = pitch && child(pitch, 'step')?.text.trim();
   const octave = pitch && numberOf(pitch, 'octave');
@@ -179,7 +145,7 @@ function moveNote(note: Element, by: Transposition): readonly Patch[] {
   ];
 }
 
-function moveHarmony(harmony: Element, by: Transposition): readonly Patch[] {
+function moveHarmony(harmony: XmlElement, by: Transposition): readonly Patch[] {
   return harmony.children.flatMap((element) => {
     const prefix = element.name;
     const step = child(element, `${prefix}-step`)?.text.trim();
