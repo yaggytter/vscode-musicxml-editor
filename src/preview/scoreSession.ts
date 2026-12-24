@@ -118,6 +118,8 @@ export class ScoreSession {
     if (replacements.length > 0) this.readable.add(hashOf(source));
     this.entrySettings = entry;
     this.moveTo(selected);
+    // A measure that held nothing but the deleted note has no neighbour to select.
+    if (!this.selectedRange) this.address = undefined;
     return measures;
   }
 

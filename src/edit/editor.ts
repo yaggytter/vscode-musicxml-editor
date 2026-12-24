@@ -1,8 +1,8 @@
 import type { PitchView } from '../preview/previewState';
 import type { NoteAddress } from '../score/noteAddress';
-import { chordOf, isNote, type NoteInfo, place } from '../score/measure';
+import { isNote, type NoteInfo, place } from '../score/measure';
 import { moveSelection } from '../score/navigate';
-import { byPosition, type PercussionInstrument, percussionOf } from '../score/percussion';
+import { byPosition, type PercussionInstrument, percussionOf, isPercussionPart } from '../score/percussion';
 import { indexScore, type ScoreIndex } from '../score/scoreIndex';
 import type { Pitch } from '../score/transposition';
 import { valueOfNote } from './changeLength';
@@ -37,8 +37,6 @@ export interface Outcome {
 const MIDDLE_OF_TREBLE: Pitch = { step: 'B', alter: 0, octave: 4 };
 const MIDDLE_OF_BASS: Pitch = { step: 'D', alter: 0, octave: 3 };
 const MIDDLE_OF_C_CLEF: Pitch = { step: 'C', alter: 0, octave: 4 };
-/** How many measures back to look for the note before a new one. */
-const LOOK_BACK = 4;
 
 /** Turns what the user asked for into one action of the ontology. Throws EditRejection when it is not allowed. */
 export function perform(index: ScoreIndex, selected: NoteAddress, view: PitchView, entry: Entry, intent: Intent): Outcome {
@@ -46,10 +44,10 @@ export function perform(index: ScoreIndex, selected: NoteAddress, view: PitchVie
   const { note } = context.target;
   const instruments = percussionOf(index, selected.part);
   const stay = (next: Partial<Outcome>): Outcome => ({ replacements: [], selected, entry, ...next });
-  const edited = (result: EditResult, next: Entry = entry): Outcome => ({
+  const edited = (result: EditResult): Outcome => ({
     replacements: result.replacements,
     selected: result.advances ? following(index, result) : result.selected,
-    entry: next,
+    entry,
   });
 
   switch (intent.type) {
@@ -68,7 +66,7 @@ export function perform(index: ScoreIndex, selected: NoteAddress, view: PitchVie
       if (note.kind === 'rest') {
         const frame = pitchFrame(context.state.pitch, note.staff, view);
         const pitch = frame.toWritten(nearestPitch(intent.step, frame.toView(reference(index, context)), frame.fifths));
-        return edited(enterNote(index, selected, pitch, entryValue(entry, context), instruments));
+        return edited(enterNote(index, selected, pitch, entryValue(entry, context), isPercussionPart(index, selected.part)));
       }
       return edited(changePitch(index, selected, inFrame(context, view, (pitch, frame) => nearestPitch(intent.step, pitch, frame.fifths))));
     case 'addLetter':
@@ -81,17 +79,14 @@ export function perform(index: ScoreIndex, selected: NoteAddress, view: PitchVie
     }
     case 'delete':
       return edited(deleteNote(index, selected));
-    case 'instrument': {
-      const instrument = instrumentOf(instruments, intent.id);
-      const next = chooseEntryInstrument(entry, instrument);
-      return note.kind === 'percussion' ? edited(changePercussionInstrument(index, selected, instrument, instruments), next) : stay({ entry: next });
-    }
+    case 'instrument':
+      return stay({ entry: chooseEntryInstrument(entry, instrumentOf(instruments, intent.id)) });
     case 'cycleInstrument':
       return stay({ entry: { ...entry, instrument: cycled(instruments, entry.instrument, intent.direction === 1 ? -1 : 1) } });
     case 'enterInstrument':
-      return edited(enterPercussionNote(index, selected, instrumentOf(instruments, entry.instrument), entryValue(entry, context), instruments));
+      return edited(enterPercussionNote(index, selected, instrumentOf(instruments, entryInstrumentFor(instruments, entry)), entryValue(entry, context), instruments));
     case 'addInstrument':
-      return edited(addPercussionChordNote(index, selected, instrumentOf(instruments, entry.instrument), instruments));
+      return edited(addPercussionChordNote(index, selected, instrumentOf(instruments, entryInstrumentFor(instruments, entry)), instruments));
   }
 }
 
@@ -127,7 +122,7 @@ function reference(index: ScoreIndex, { address, target, placed, state }: NoteCo
     notes.findLast(({ note }) => note.pitch && !note.isChordMember && note.voice === target.note.voice)?.note.pitch;
   const here = last(placed.slice(0, target.index).filter(isNote));
   if (here) return here;
-  for (let measure = address.measure - 1; measure >= Math.max(0, address.measure - LOOK_BACK); measure -= 1) {
+  for (let measure = address.measure - 1; measure >= 0; measure -= 1) {
     const found = last(place(readMeasure(index, address.part, measure)?.items ?? []).filter(isNote));
     if (found) return found;
   }
@@ -137,8 +132,8 @@ function reference(index: ScoreIndex, { address, target, placed, state }: NoteCo
 }
 
 function instrumentOf(instruments: readonly PercussionInstrument[], id: string | undefined): PercussionInstrument {
-  if (instruments.length === 0) reject('打楽器のパートではありません。');
-  const found = id === undefined ? byPosition(instruments)[0] : instruments.find((item) => item.id === id);
+  if (instruments.length === 0) reject('打楽器が定義されたパートではありません。');
+  const found = instruments.find((item) => item.id === id);
   return found ?? reject('このパートで定義されていない打楽器です。');
 }
 
@@ -151,7 +146,10 @@ function cycled(instruments: readonly PercussionInstrument[], id: string | undef
 
 /** The instrument above or below on the staff, without those that already sound here. */
 function neighbour({ placed, target }: NoteContext, instruments: readonly PercussionInstrument[], direction: 1 | -1): PercussionInstrument {
-  const taken = chordOf(placed, target.index).map(({ note }) => note.instrument).filter((id) => id !== target.note.instrument);
+  const taken = placed
+    .filter(isNote)
+    .filter(({ index, onset }) => index !== target.index && onset === target.onset)
+    .map(({ note }) => note.instrument);
   const ordered = byPosition(instruments).filter(({ id }) => !taken.includes(id));
   if (!target.note.instrument) return ordered[0] ?? reject('打楽器が定義されていません。');
   const position = ordered.findIndex(({ id }) => id === target.note.instrument);

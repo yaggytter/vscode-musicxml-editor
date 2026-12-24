@@ -206,6 +206,7 @@ export class PreviewPanel implements vscode.Disposable {
     const [selection] = selections;
     if (!selection || !this.session.followCursor(this.document.offsetAt(selection.active))) return;
     this.showSelection();
+    this.post({ type: 'reveal' });
     this.markSource();
   }
 

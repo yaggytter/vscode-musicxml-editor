@@ -99,3 +99,74 @@ describe('drums', () => {
     expect(noteAt(run([{ type: 'shift', unit: 'step', direction: 1 }], down.selected, 'written', down.source)).instrument).toBe(before);
   });
 });
+
+// Cases found by the review of the change against the ontology.
+describe('review cases', () => {
+  const note = (sound: string, duration: number, rest = '<voice>1</voice>') => `<note>${sound}<duration>${duration}</duration>${rest}</note>`;
+  const low = '<pitch><step>C</step><octave>2</octave></pitch>';
+  const part = (id: string, beats: number, clef: string, bars: readonly string[]) =>
+    `<part id="${id}">${bars
+      .map((bar, index) => `<measure number="${index + 1}">${index === 0 ? `<attributes><divisions>1</divisions><time><beats>${beats}</beats><beat-type>4</beat-type></time><clef><sign>${clef}</sign></clef></attributes>` : ''}${bar}</measure>`)
+      .join('')}</part>`;
+  const score = (list: string, ...parts: string[]) => `<score-partwise><part-list>${list}</part-list>${parts.join('')}</score-partwise>`;
+  const pitched = (beats: number, ...bars: string[]) => score('<score-part id="P"><part-name>P</part-name></score-part>', part('P', beats, 'G', bars));
+
+  it('REQ-023 enterNote: takes the octave from the last note of the voice, however far back', () => {
+    const rest = note('<rest/>', 4);
+    const source = pitched(4, note(low, 4), rest, rest, rest, rest, rest);
+    const result = run([{ type: 'letter', step: 'D' }], at(0, 5, 0), 'written', source);
+    expect(noteAt({ source: result.source, selected: at(0, 5, 0) }).pitch).toEqual(pitch('D', 2));
+  });
+
+  it.each([
+    [3, { name: 'half', dots: 1 }],
+    [5, { name: 'whole', dots: 0 }],
+  ])('REQ-023 enterNote: fills a %i/4 measure rest with the longest value that fits', (beats, value) => {
+    const source = pitched(beats, note('<rest measure="yes"/>', beats, '<voice>1</voice><type>whole</type>'));
+    expect(noteAt({ ...run([{ type: 'letter', step: 'C' }], at(0, 0, 0), 'written', source), selected: at(0, 0, 0) }).value).toEqual(value);
+  });
+
+  it('REQ-023 enterNote: rejects drum parts that define no instruments', () => {
+    const drums = part('D', 4, 'percussion', [note('<rest/>', 4)]);
+    const source = score('<score-part id="D"><part-name>D</part-name></score-part>', drums);
+    expect(() => run([{ type: 'letter', step: 'C' }], at(0, 0, 0), 'written', source)).toThrow('打楽器');
+  });
+
+  it('REQ-023 enterNote: the selection stays in the voice', () => {
+    const second = `<backup><duration>4</duration></backup>${note('<rest/>', 4, '<voice>2</voice>')}`;
+    const source = pitched(4, note(low, 4) + second, note(low, 4), note(low, 4) + second);
+    const result = run([{ type: 'letter', step: 'C' }], at(0, 0, 1), 'written', source);
+    expect(result.selected).toEqual(at(0, 2, 1));
+  });
+
+  it('REQ-023 enterPercussionNote: uses an instrument of its own part when another part chose the last one', () => {
+    const define = (id: string) => `<score-part id="${id}"><part-name>${id}</part-name><score-instrument id="${id}-I"><instrument-name>I</instrument-name></score-instrument></score-part>`;
+    const source = score(define('A') + define('B'), part('A', 4, 'percussion', [note('<rest/>', 4)]), part('B', 4, 'percussion', [note('<rest/>', 4)]));
+    const chosen = run([{ type: 'instrument', id: 'A-I' }], at(0, 0, 0), 'written', source);
+    const { replacements } = perform(indexScore(source), at(1, 0, 0), 'written', chosen.entry, { type: 'enterInstrument' });
+    expect(applyReplacements(source, replacements)).toContain('<instrument id="B-I"/>');
+  });
+
+  it('REQ-023 chooseEntryInstrument: never changes the score', () => {
+    const instrument = percussionOf(indexScore(band), DRUMS)[0]?.id ?? '';
+    expect(run([{ type: 'instrument', id: instrument }], at(DRUMS, 0, 1)).source).toBe(band);
+  });
+
+  it('REQ-021 changePercussionInstrument: skips what sounds at the same moment in other voices', () => {
+    const index = indexScore(band);
+    const moments = findNote(index, at(DRUMS, 0, 0)).placed.flatMap(({ note: info, onset }) => (info && onset === 0 ? [info] : []));
+    const own = moments[0]?.instrument;
+    const others = moments.slice(1).map(({ instrument }) => instrument);
+    expect(others.length).toBeGreaterThan(0);
+    let state = run([], at(DRUMS, 0, 0));
+    for (let count = 0; count < 6; count += 1) {
+      try {
+        state = run([{ type: 'shift', unit: 'step', direction: -1 }], state.selected, 'written', state.source);
+      } catch (error) {
+        expect(error).toBeInstanceOf(EditRejection);
+      }
+      expect(others).not.toContain(noteAt(state).instrument);
+    }
+    expect(noteAt(state).instrument).not.toBe(own);
+  });
+});

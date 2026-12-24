@@ -117,6 +117,9 @@ async function start(): Promise<void> {
         showState(data.state);
         view.select(data.state.selected);
         break;
+      case 'reveal':
+        view.reveal();
+        break;
       case 'load':
         view.load(data);
         break;

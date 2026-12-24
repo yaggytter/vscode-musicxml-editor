@@ -26,6 +26,8 @@ export interface LoadResult {
 }
 
 export type HostToWebview =
+  /** Scrolls to the selected note, also when it was selected before. */
+  | { readonly type: 'reveal' }
   | { readonly type: 'state'; readonly state: PreviewState }
   | ({ readonly type: 'load' } & LoadRequest)
   /** An edit made in the score. Sent as a difference, since a score can be several megabytes. */

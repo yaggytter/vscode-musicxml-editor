@@ -6,7 +6,7 @@ import type { Pitch } from '../score/transposition';
 import { childText, escapeXml, parseElement, setChildren } from '../score/xmlTree';
 import { fixAccidentals } from './accidentals';
 import { rebeam } from './beams';
-import { changeLength, cutTie, requireResizable } from './changeLength';
+import { changeLength, cutTie, cutTieBeyond, requireResizable } from './changeLength';
 import type { NoteValue } from './noteValue';
 import { children, mapNotations, newItem, notationsOf, addNotations, pitchXml, set, toRest, withSound } from './noteXml';
 import { reject } from './rejection';
@@ -20,7 +20,7 @@ const HIGHEST_OCTAVE = 9;
 export function changePitch(index: ScoreIndex, address: NoteAddress, pitch: Pitch): EditResult {
   const context = findNote(index, address);
   if (context.target.note.kind !== 'pitched') reject('音高を変えられるのは、音高のある音符だけです。');
-  if (pitch.octave < LOWEST_OCTAVE || pitch.octave > HIGHEST_OCTAVE) reject('これ以上は音高を変えられません。');
+  requireRange(pitch);
 
   const chain = tiedChain(index, address);
   const measures = [...new Set(chain.map(({ measure }) => measure))];
@@ -54,10 +54,11 @@ export function changePercussionInstrument(
   instrument: PercussionInstrument,
   instruments: readonly PercussionInstrument[],
 ): EditResult {
-  const { target, measure } = findNote(index, address);
+  const { target, measure, chord } = findNote(index, address);
   if (target.note.kind !== 'percussion') reject('打楽器を切り替えられるのは、打楽器の音だけです。');
   if (!target.note.instrument) reject('この音符には打楽器の指定がないため、切り替えられません。');
   requireOwnInstrument(instrument, instruments);
+  if (chord.some((item) => item !== target && item.note.instrument === instrument.id)) reject('同じ打楽器の音が、ここにすでにあります。');
   const items = replaceItem(measure.items, target.index, (xml) => withInstrument(xml, instrument));
   return { replacements: replaceMeasure(index, address.part, address.measure, items), selected: address };
 }
@@ -70,10 +71,11 @@ export function changeDuration(index: ScoreIndex, address: NoteAddress, value: N
 }
 
 // Ontology: actionTypes.enterNote (REQ-023, NFR-001)
-export function enterNote(index: ScoreIndex, address: NoteAddress, pitch: Pitch, value: NoteValue, instruments: readonly PercussionInstrument[]): EditResult {
+export function enterNote(index: ScoreIndex, address: NoteAddress, pitch: Pitch, value: NoteValue, isPercussionPart: boolean): EditResult {
   const context = findNote(index, address);
   requireRest(context);
-  if (instruments.length > 0) reject('打楽器のパートには、音高のある音符を入力できません。');
+  if (isPercussionPart) reject('打楽器のパートには、音高のある音符を入力できません。');
+  requireRange(pitch);
   return { ...resized(index, context, value, (xml) => withSound(xml, pitchXml(pitch)), pitch), advances: true };
 }
 
@@ -95,6 +97,7 @@ export function enterPercussionNote(
 export function addChordNote(index: ScoreIndex, address: NoteAddress, pitch: Pitch): EditResult {
   const context = findNote(index, address);
   if (context.target.note.kind !== 'pitched') reject('和音の音を加えられるのは、音高のある音符だけです。');
+  requireRange(pitch);
   const isSame = ({ note }: PlacedNote) =>
     note.pitch?.step === pitch.step && note.pitch.alter === pitch.alter && note.pitch.octave === pitch.octave;
   if (context.chord.some(isSame)) reject('同じ音が、この和音にすでにあります。');
@@ -123,7 +126,7 @@ export function deleteNote(index: ScoreIndex, address: NoteAddress): EditResult 
 
   const { items, selected } =
     chord.length > 1 ? removeMember(context) : target.note.isGrace ? removeGrace(context) : { items: restInPlace(context), selected: target.index };
-  const beamed = target.note.isGrace
+  const beamed = target.note.isGrace || chord.length > 1
     ? items
     : rebeam(items, target.note.voice, target.onset, target.end, startState);
   const pitches = target.note.pitch ? [target.note.pitch] : [];
@@ -136,7 +139,8 @@ export function deleteNote(index: ScoreIndex, address: NoteAddress): EditResult 
   const done = fixAccidentals(untied, target.note.staff, pitches, undefined, startState);
   return {
     replacements: [...replaceMeasure(index, address.part, address.measure, done), ...others],
-    selected: addressOf(address, done, selected),
+    // After the last note of a measure, the one before it is next to the removed one.
+    selected: addressOf(address, done, selected >= done.findLastIndex(({ name }) => name === 'note') ? done.findLastIndex(({ name }) => name === 'note') : selected),
   };
 }
 
@@ -159,11 +163,13 @@ function removeMember({ measure, target, chord }: NoteContext): { items: readonl
 }
 
 function takeOver(first: string, second: string): string {
-  const own = ['tie', 'instrument', 'accidental', 'notehead', 'notehead-text'];
+  const names = ['tie', 'instrument', 'accidental', 'notehead', 'notehead-text'];
   const sound = ['pitch', 'unpitched'].flatMap((name) => children(second, name))[0] ?? '<rest/>';
-  const replaced = own.reduce((xml, name) => setChildren(xml, name, children(second, name), NOTE_ORDER), withSound(first, sound));
-  const untied = mapNotations(replaced, (item) => (parseElement(item).name === 'tied' ? undefined : item));
-  return addNotations(untied, notationsOf(second, 'tied'));
+  const replaced = names.reduce((xml, name) => setChildren(xml, name, children(second, name), NOTE_ORDER), withSound(first, sound));
+  // Fingerings and the like belong to one note, slurs and articulations to the chord.
+  const shared = mapNotations(replaced, (item) => (['tied', 'technical'].includes(parseElement(item).name) ? undefined : item));
+  const own = notationsOf(second).filter((item) => !notationsOf(shared).includes(item));
+  return addNotations(shared, own);
 }
 
 function cutTies(index: ScoreIndex, address: NoteAddress) {
@@ -174,7 +180,7 @@ function cutTies(index: ScoreIndex, address: NoteAddress) {
   return {
     own: cuts.filter(({ measure }) => measure === address.measure),
     others: cuts.filter(({ measure }) => measure !== address.measure).flatMap(({ part, measure, note, type }): readonly Replacement[] =>
-      replaceMeasure(index, part, measure, cutTie(readMeasure(index, part, measure)?.items ?? [], note, type)),
+      replaceMeasure(index, part, measure, cutTieBeyond(index, { part, measure, note }, readMeasure(index, part, measure)?.items ?? [], type)),
     ),
   };
 }
@@ -215,6 +221,10 @@ function joinChord(index: ScoreIndex, context: NoteContext, sound: string, finis
     replacements: replaceMeasure(index, address.part, address.measure, fixed),
     selected: { ...address, note: noteNumber(fixed, at) },
   };
+}
+
+function requireRange({ octave }: Pitch): void {
+  if (octave < LOWEST_OCTAVE || octave > HIGHEST_OCTAVE) reject('オクターブ 0〜9 の範囲を超えるため、これ以上は動かせません。');
 }
 
 function requireRest({ target }: NoteContext): void {

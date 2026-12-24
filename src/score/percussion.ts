@@ -23,6 +23,18 @@ const USUAL_LOOKS: ReadonlyMap<number, Look> = new Map<number, Look>([
 ]);
 const UNKNOWN_LOOK: Look = ['C', 5];
 
+const PERCUSSION_NOTES = /<unpitched[\s/>]/;
+const PERCUSSION_CLEF = /<sign[^>]*>\s*percussion\s*</;
+
+/** Whether new notes of a part have no pitch. A pitched part may still strike the body of its instrument now and then. */
+export function isPercussionPart(index: ScoreIndex, part: number): boolean {
+  const range = index.parts[part];
+  if (!range) return false;
+  const body = index.source.slice(range.start, range.end);
+  if (/<pitch[\s>]/.test(body)) return false;
+  return PERCUSSION_NOTES.test(body) || PERCUSSION_CLEF.test(body) || percussionOf(index, part).length > 0;
+}
+
 /** The instruments of a part, in the order of its definition. Empty when the part is not percussion. */
 export function percussionOf(index: ScoreIndex, part: number): readonly PercussionInstrument[] {
   const range = index.parts[part];
@@ -42,7 +54,7 @@ export function percussionOf(index: ScoreIndex, part: number): readonly Percussi
     // MusicXML counts General MIDI keys from 1.
     return number === undefined ? undefined : number - 1;
   };
-  const isPercussion = /<unpitched[\s/>]/.test(body) || midi.some((item) => child(item, 'midi-unpitched'));
+  const isPercussion = PERCUSSION_NOTES.test(body) || PERCUSSION_CLEF.test(body) || midi.some((item) => child(item, 'midi-unpitched'));
   if (!isPercussion) return [];
   return definition.children
     .filter(({ name }) => name === 'score-instrument')

@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { NoteAddress } from '../score/noteAddress';
 import { isNote, place } from '../score/measure';
-import { percussionOf } from '../score/percussion';
+import { isPercussionPart, percussionOf } from '../score/percussion';
 import { indexScore } from '../score/scoreIndex';
 import type { NoteValue } from './noteValue';
 import { EditRejection } from './rejection';
@@ -67,6 +67,7 @@ function read(source: string, measure = 0, part = 0): string {
     .join(' ');
 }
 
+const beamsIn = (source: string) => [...source.matchAll(/<beam number="1">(\w+)</g)].map(([, kind]) => kind);
 const at = (note: number, measure = 0, part = 0): NoteAddress => ({ part, measure, note });
 const value = (name: NoteValue['name'], dots = 0): NoteValue => ({ name, dots });
 function after(source: string, edit: (index: ReturnType<typeof indexScore>) => EditResult): string {
@@ -110,7 +111,7 @@ describe('changePitch', () => {
   it.each([
     ['REQ-026 changePitch', (index: ReturnType<typeof indexScore>, to: NoteAddress) => changePitch(index, to, pitch('C', 5))],
     ['REQ-026 changeDuration', (index: ReturnType<typeof indexScore>, to: NoteAddress) => changeDuration(index, to, value('half'))],
-    ['REQ-026 enterNote', (index: ReturnType<typeof indexScore>, to: NoteAddress) => enterNote(index, to, pitch('C', 5), value('half'), [])],
+    ['REQ-026 enterNote', (index: ReturnType<typeof indexScore>, to: NoteAddress) => enterNote(index, to, pitch('C', 5), value('half'), false)],
     ['REQ-026 addChordNote', (index: ReturnType<typeof indexScore>, to: NoteAddress) => addChordNote(index, to, pitch('C', 5))],
     ['REQ-026 deleteNote', (index: ReturnType<typeof indexScore>, to: NoteAddress) => deleteNote(index, to)],
   ])('%s: rejects a note that is not in the source', (_, edit) => {
@@ -204,7 +205,7 @@ describe('changeDuration', () => {
     expect(result).not.toContain('<beam');
     const beamed = change(score(bar('C5e', 'Re', 'D5q', 'Rh')), 1, value('eighth'));
     expect(read(beamed)).toBe('C5e Re D5q Rh');
-    const joined = after(score(bar('C5e', 'Re', 'Rh', 'Rq')), (index) => enterNote(index, at(1), pitch('D', 5), value('eighth'), []));
+    const joined = after(score(bar('C5e', 'Re', 'Rh', 'Rq')), (index) => enterNote(index, at(1), pitch('D', 5), value('eighth'), false));
     expect([...joined.matchAll(/<beam number="1">(\w+)</g)].map(([, kind]) => kind)).toEqual(['begin', 'end']);
   });
 
@@ -217,11 +218,11 @@ describe('changeDuration', () => {
 });
 
 describe('enterNote', () => {
-  const enter = (source: string, note: number, to: NoteValue) => after(source, (index) => enterNote(index, at(note), pitch('G', 4, 1), to, []));
+  const enter = (source: string, note: number, to: NoteValue) => after(source, (index) => enterNote(index, at(note), pitch('G', 4, 1), to, false));
 
   it('REQ-023 enterNote: writes a note into a whole-measure rest', () => {
     const source = score('<note><rest measure="yes"/><duration>16</duration></note>');
-    const result = enterNote(indexScore(source), at(0), pitch('G', 4, 1), value('quarter'), []);
+    const result = enterNote(indexScore(source), at(0), pitch('G', 4, 1), value('quarter'), false);
     expect(read(applyReplacements(source, result.replacements))).toBe("G#'4q Rq Rh");
     expect(result.advances).toBe(true);
   });
@@ -234,7 +235,7 @@ describe('enterNote', () => {
     const index = indexScore(band);
     const source = after(band, () => deleteNote(index, at(0, 0, 3)));
     const drums = indexScore(source);
-    expect(() => enterNote(drums, at(0, 0, 3), pitch('C', 5), value('eighth'), percussionOf(drums, 3))).toThrow('打楽器');
+    expect(() => enterNote(drums, at(0, 0, 3), pitch('C', 5), value('eighth'), isPercussionPart(drums, 3))).toThrow('打楽器');
   });
 
   it('REQ-023 enterNote: rejects lengths across the bar line', () => {
@@ -286,7 +287,7 @@ describe('deleteNote', () => {
     const source = score(bar(n('C#5e', `<accidental>sharp</accidental>${beam('begin')}`), n('C#5e', beam('continue')), n('C#5e', beam('end')), 'Re', 'Rh'));
     const result = after(source, (index) => deleteNote(index, at(0)));
     expect(read(result)).toBe("Re C#'5e C#5e Re Rh");
-    expect(result).not.toContain('<beam');
+    expect(beamsIn(result)).toEqual(['begin', 'end']);
   });
 });
 
@@ -367,5 +368,90 @@ describe('layout of the file', () => {
     expect(read(result, 3)).toBe('Eb5h Rh');
     const [before, now] = [crlf, result].map((source) => source.split('<measure number="4">')[0]);
     expect(now).toBe(before);
+  });
+});
+
+// Cases found by the review of the change against the ontology.
+describe('review cases', () => {
+  const beam = (kind: string) => `<beam number="1">${kind}</beam>`;
+  const four = (first: string, ...others: string[]) =>
+    score(bar(n(first, `<stem>up</stem>${beam('begin')}`), ...others, n('D5e', `<stem>up</stem>${beam('continue')}`), n('E5e', `<stem>up</stem>${beam('continue')}`), n('F5e', `<stem>up</stem>${beam('end')}`), 'Rh'));
+  const clef = '<attributes><clef><sign>F</sign><line>4</line></clef></attributes>';
+
+  it('REQ-022 changeDuration: rejects when the voice goes on after a <backup>', () => {
+    const source = score(bar('C5q') + '<backup><duration>4</duration></backup>' + n('D4q', '', '2') + bar('E5q', 'F5h'));
+    expect(() => changeDuration(indexScore(source), at(0), value('half'))).toThrow(EditRejection);
+  });
+
+  it('REQ-022 changeDuration: rejects when a clef changes inside the range', () => {
+    const index = indexScore(score(bar('C5q', clef, 'D5q', 'E5h')));
+    expect(() => changeDuration(index, at(0), value('half'))).toThrow(EditRejection);
+    expect(changeDuration(index, at(1), value('half')).replacements).not.toHaveLength(0);
+  });
+
+  it('REQ-022 changeDuration: a measure rest that is shortened becomes an ordinary rest', () => {
+    const source = score('<note><rest measure="yes"/><duration>16</duration></note>');
+    const result = after(source, (index) => changeDuration(index, at(0), value('quarter')));
+    expect(result).not.toContain('measure="yes"');
+    expect(read(result)).toBe('Rq Rq Rh');
+  });
+
+  it('REQ-022 changeDuration: changes nothing when the length is the same', () => {
+    expect(changeDuration(indexScore(four('C5e')), at(0), value('eighth')).replacements).toEqual([]);
+  });
+
+  it('REQ-022 changeDuration: keeps the beams and stems outside the range', () => {
+    const source = four('C5e');
+    const result = after(source, (index) => changeDuration(index, at(3), value('16th')));
+    expect(read(result)).toBe('C5e D5e E5e F5s Rs Rh');
+    expect(beamsIn(result)).toEqual(['begin', 'continue', 'continue', 'end']);
+  });
+
+  it('REQ-025 deleteNote: a chord member goes without touching beams and stems', () => {
+    const source = four('C5e', '+G5e');
+    const result = after(source, (index) => deleteNote(index, at(1)));
+    expect(result).toBe(four('C5e'));
+  });
+
+  it('REQ-025 deleteNote: the note left over keeps its own fingering and slur', () => {
+    const own = '<notations><slur type="start" number="1"/><technical><fingering>3</fingering></technical></notations>';
+    const other = '<notations><technical><fingering>1</fingering></technical><articulations><staccato/></articulations></notations>';
+    const result = after(score(bar(n('C5h', other), n('+E5h', own), 'Rh')), (index) => deleteNote(index, at(0)));
+    expect(read(result)).toBe('E5h Rh');
+    for (const kept of ['<slur type="start"', '<fingering>3<', '<staccato/>']) expect(result).toContain(kept);
+    expect(result).not.toContain('<fingering>1<');
+  });
+
+  it('REQ-025 deleteNote: removes a grace note and selects its neighbour', () => {
+    const grace = '<note><grace/><pitch><step>B</step><octave>4</octave></pitch><voice>1</voice><type>eighth</type></note>';
+    const source = score(bar('C5w', grace));
+    const result = deleteNote(indexScore(source), at(1));
+    expect(applyReplacements(source, result.replacements)).toBe(score(bar('C5w')));
+    expect(result.selected).toEqual(at(0));
+  });
+
+  it.each([
+    ['REQ-025 deleteNote', (index: ReturnType<typeof indexScore>) => deleteNote(index, at(0))],
+    ['REQ-022 changeDuration', (index: ReturnType<typeof indexScore>) => changeDuration(index, at(0), value('half'))],
+  ])('%s: shows the accidental that a cut tie had covered', (_, edit) => {
+    const source = score(bar(n('C#5w~', '<accidental>sharp</accidental>')), bar('~C#5w'));
+    expect(read(after(source, edit), 1)).toBe("C#'5w");
+  });
+
+  it('REQ-023 enterNote / REQ-024 addChordNote: reject octaves outside 0 to 9', () => {
+    const index = indexScore(score(bar('C5h', 'Rh')));
+    expect(() => enterNote(index, at(1), pitch('C', 10), value('half'), false)).toThrow('0〜9');
+    expect(() => addChordNote(index, at(0), pitch('C', 10))).toThrow('0〜9');
+    expect(addChordNote(index, at(0), pitch('C', 9)).replacements).toHaveLength(1);
+  });
+
+  it('REQ-021 changePercussionInstrument: rejects an instrument that is in the chord already', () => {
+    const index = indexScore(band);
+    const instruments = percussionOf(index, 3);
+    const [first, second] = instruments;
+    if (!first || !second) throw new Error('no instruments');
+    const one = after(band, () => changePercussionInstrument(index, at(1, 0, 3), first, instruments));
+    const two = after(one, (next) => addPercussionChordNote(next, at(1, 0, 3), second, instruments));
+    expect(() => changePercussionInstrument(indexScore(two), at(1, 0, 3), second, instruments)).toThrow('すでに');
   });
 });

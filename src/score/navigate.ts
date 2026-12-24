@@ -42,10 +42,22 @@ function besides(index: ScoreIndex, from: NoteAddress, notes: readonly PlacedNot
   const main = chordOf(place(readMeasure(index, from.part, from.measure)?.items ?? []), current.index)[0]?.index;
   const next = events[events.findIndex((item) => item.index === main) + direction];
   if (next) return { ...from, note: notes.indexOf(next) };
-  return measureStart(index, from, current, direction, direction < 0);
+  return sameVoiceBeyond(index, from, current, direction);
 }
 
-function measureStart(index: ScoreIndex, from: NoteAddress, { note }: PlacedNote, direction: 1 | -1, atEnd = false): NoteAddress {
+/** The nearest event of the voice in other measures, however far. */
+function sameVoiceBeyond(index: ScoreIndex, from: NoteAddress, { note }: PlacedNote, direction: 1 | -1): NoteAddress {
+  const count = index.parts[from.part]?.measures.length ?? 0;
+  for (let measure = from.measure + direction; measure >= 0 && measure < count; measure += direction) {
+    const notes = notesOf(index, from.part, measure);
+    const events = notes.filter((item) => !item.note.isChordMember && item.note.voice === note.voice);
+    const found = direction > 0 ? events[0] : events.at(-1);
+    if (found) return { ...from, measure, note: notes.indexOf(found) };
+  }
+  return from;
+}
+
+function measureStart(index: ScoreIndex, from: NoteAddress, { note }: PlacedNote, direction: 1 | -1): NoteAddress {
   const count = index.parts[from.part]?.measures.length ?? 0;
   for (let measure = from.measure + direction; measure >= 0 && measure < count; measure += direction) {
     const notes = notesOf(index, from.part, measure);
@@ -53,7 +65,7 @@ function measureStart(index: ScoreIndex, from: NoteAddress, { note }: PlacedNote
     const sameVoice = events.filter((item) => item.note.voice === note.voice);
     const sameStaff = events.filter((item) => item.note.staff === note.staff);
     const candidates = [sameVoice, sameStaff, events].find((group) => group.length > 0);
-    const found = atEnd ? candidates?.at(-1) : candidates?.[0];
+    const found = candidates?.[0];
     if (found) return { ...from, measure, note: notes.indexOf(found) };
   }
   return from;

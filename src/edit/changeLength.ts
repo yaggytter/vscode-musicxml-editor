@@ -1,6 +1,6 @@
 import type { NoteAddress } from '../score/noteAddress';
-import { chordOf, type Item, NOTE_ORDER, type NoteInfo, place, type PlacedItem, type PlacedNote, readNote } from '../score/measure';
-import type { PartState } from '../score/partState';
+import { chordOf, isNote, type Item, NOTE_ORDER, type NoteInfo, place, type PlacedItem, type PlacedNote, readNote } from '../score/measure';
+import { type PartState, stateBeforeMeasure } from '../score/partState';
 import type { ScoreIndex } from '../score/scoreIndex';
 import { child, childNumber, parseElement, setChildren } from '../score/xmlTree';
 import { fixAccidentals } from './accidentals';
@@ -14,6 +14,9 @@ import { tiedNote } from './ties';
 
 const NOT_CONTIGUOUS = 'この長さには変えられません。長さの変わる範囲が、同じ声部の音符と休符だけで続いていません。';
 const NOT_WRITABLE = 'この長さには変えられません。残りの長さを音符で表せません。';
+
+/** Moving these in time would change what follows them. */
+const FIXED_IN_TIME = ['attributes', 'sound', 'figured-bass'];
 
 interface Output extends Item {
   /** Position in the original measure, to find tie partners. */
@@ -32,6 +35,7 @@ export interface Lengthened {
  */
 export function changeLength(index: ScoreIndex, context: NoteContext, value: NoteValue, sound?: (xml: string) => string): Lengthened {
   const { address, target, startState } = context;
+  if (!sound && isAlready(value, context)) return { items: context.measure.items, neighbours: [] };
   if (changesDivisions(context.placed)) reject(NOT_CONTIGUOUS);
   const wanted = quartersOf(value) * startState.divisions;
   const factor = finerFactor(wanted) ?? reject(NOT_WRITABLE);
@@ -55,9 +59,15 @@ export function changeLength(index: ScoreIndex, context: NoteContext, value: Not
 
   const joined = work.unlink([...before, ...work.withSlurs(group), ...after]);
   const beamed = rebeam(joined.items, first.note.voice, first.onset, Math.max(end, first.onset + old), state);
-  const pitches = work.removed.flatMap(({ note }) => (note.pitch ? [note.pitch] : []));
+  const pitches = work.untied.flatMap(({ note }) => (note.pitch ? [note.pitch] : []));
   const items = fixAccidentals(beamed, first.note.staff, pitches, undefined, state);
   return { items, neighbours: restore(index, address, factor, startState, joined.touched) };
+}
+
+function isAlready(value: NoteValue, { target, startState }: NoteContext): boolean {
+  const { note } = target;
+  const isSameLength = Math.abs(quartersOf(value) * startState.divisions - note.duration) < 1e-6;
+  return isSameLength && (!note.value || (note.value.name === value.name && note.value.dots === value.dots));
 }
 
 /** The length the measure may be filled to: the time signature, or the real length of a pickup. */
@@ -94,6 +104,11 @@ class Rewrite {
     private readonly state: PartState,
   ) {}
 
+  /** Notes that are gone or have lost a tie, whose accidentals later notes may have relied on. */
+  get untied(): readonly PlacedNote[] {
+    return [...this.removed, ...this.loosened];
+  }
+
   leaveRests(first: PlacedNote, onset: number, length: number, chord: readonly PlacedNote[], rest: readonly PlacedItem[]): readonly Output[] {
     this.loosened.push(...chord.filter(({ note }) => note.tiesTo));
     return [...this.rests(first, onset, length), ...rest.map(keep)];
@@ -106,6 +121,8 @@ class Rewrite {
     while (left > 0 && position < rest.length) {
       const item = rest[position] as PlacedItem;
       if (item.name === 'backup') {
+        const isElsewhere = rest.slice(position).some(({ note, onset, end: noteEnd }) => note?.voice === first.note.voice && onset < end && noteEnd > first.end);
+        if (isElsewhere) reject(NOT_CONTIGUOUS);
         // The voice ended early: it grows into the free time before the bar line.
         output.push({ ...keep(item), xml: withDuration(item, item.onset - item.end + left) });
         left = 0;
@@ -124,6 +141,7 @@ class Rewrite {
         left = Math.max(0, left - item.note.duration);
         position += chord.length;
       } else {
+        if (FIXED_IN_TIME.includes(item.name)) reject(NOT_CONTIGUOUS);
         output.push(keepTime(item, end));
         position += 1;
       }
@@ -201,7 +219,7 @@ class Rewrite {
     for (const { address, type } of cuts) {
       if (address.measure === this.address.measure) continue;
       const measure = touched.get(address.measure) ?? readMeasure(this.index, address.part, address.measure)?.items ?? [];
-      touched.set(address.measure, cutTie(measure, address.note, type));
+      touched.set(address.measure, cutTieBeyond(this.index, address, measure, type));
     }
     return { items: cleaned, touched };
   }
@@ -214,6 +232,14 @@ export function cutTie(items: readonly Item[], note: number, type: 'start' | 'st
     number += 1;
     return number === note ? { ...item, xml: withoutTie(item.xml, type) } : item;
   });
+}
+
+/** Cuts a tie in another measure. Its note may need an accidental that the tie made unnecessary. */
+export function cutTieBeyond(index: ScoreIndex, { part, measure, note }: NoteAddress, items: readonly Item[], type: 'start' | 'stop'): readonly Item[] {
+  const cut = cutTie(items, note, type);
+  const info = place(cut).filter(isNote)[note]?.note;
+  if (type === 'start' || !info?.pitch) return cut;
+  return fixAccidentals(cut, info.staff, [info.pitch], undefined, stateBeforeMeasure(index, part, measure));
 }
 
 function dropSlurs(xml: string, isDropped: (slur: string) => boolean): string {
@@ -262,8 +288,11 @@ function tied(xml: string, isStop: boolean, isStart: boolean): string {
   return addNotations(setChildren(xml, 'tie', ties, NOTE_ORDER), missing.map((type) => `<tied type="${type}"/>`));
 }
 
-export function valueOfNote(note: NoteInfo, divisions: number): NoteValue {
-  return note.value ?? valueOf(note.duration / divisions) ?? { name: 'quarter', dots: 0 };
+/** The written value, or for a rest that fills an odd measure the longest value that fits. */
+export function valueOfNote({ value, duration, isGrace, isInTuplet }: NoteInfo, divisions: number): NoteValue {
+  const quarters = duration / divisions;
+  if (value && (isGrace || isInTuplet || Math.abs(quartersOf(value) - quarters) < 1e-6)) return value;
+  return valueOf(quarters) ?? splitForNotes(quarters)?.[0] ?? value ?? { name: 'quarter', dots: 0 };
 }
 
 // Ontology: actionTypes.changeDuration (REQ-022)

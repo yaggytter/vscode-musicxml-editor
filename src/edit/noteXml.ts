@@ -15,7 +15,9 @@ export function pitchXml({ step, alter, octave }: Pitch): string {
 }
 
 export function withLength(xml: string, duration: number, value: NoteValue | undefined): string {
-  const lengthened = set(xml, 'duration', `<duration>${duration}</duration>`);
+  // A rest that filled the measure is an ordinary one from now on.
+  const own = xml.replace(/(<rest\b[^>]*?)\s+measure\s*=\s*(?:"[^"]*"|'[^']*')/, '$1');
+  const lengthened = set(own, 'duration', `<duration>${duration}</duration>`);
   if (!value) return lengthened;
   const typed = set(lengthened, 'type', `<type>${value.name}</type>`);
   return setChildren(typed, 'dot', Array.from({ length: value.dots }, () => '<dot/>'), NOTE_ORDER);
@@ -52,8 +54,8 @@ export function addNotations(xml: string, notations: readonly string[]): string 
   return setChildren(xml, 'notations', [merged], NOTE_ORDER);
 }
 
-export function notationsOf(xml: string, name: string): readonly string[] {
-  return children(xml, 'notations').flatMap(contents).filter((item) => parseElement(item).name === name);
+export function notationsOf(xml: string, name?: string): readonly string[] {
+  return children(xml, 'notations').flatMap(contents).filter((item) => name === undefined || parseElement(item).name === name);
 }
 
 /** Direct children of one name, as XML. */

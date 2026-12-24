@@ -57,6 +57,15 @@ function voices(index: ScoreIndex, { part, measure }: NoteAddress): ReadonlyMap<
   return new Map([...names].map((voice) => [voice, voiceEvents(items, voice).map(({ onset, end }) => `${quarter(onset)}-${quarter(end)}`).join(' ')]));
 }
 
+/** Pairs of events of one voice that sound at the same time. */
+function overlaps(index: ScoreIndex, { part, measure }: NoteAddress): number {
+  const items = place(readMeasure(index, part, measure)?.items ?? []);
+  return [...new Set(items.filter(isNote).map(({ note }) => note.voice))].reduce((sum, voice) => {
+    const events = voiceEvents(items, voice).toSorted((a, b) => a.onset - b.onset);
+    return sum + events.filter(({ end }, position) => end > (events[position + 1]?.onset ?? end) + 1e-6).length;
+  }, 0);
+}
+
 function danglingTies(index: ScoreIndex, address: NoteAddress): number {
   return [-1, 0, 1].reduce((sum, offset) => {
     const measure = address.measure + offset;
@@ -129,6 +138,7 @@ function check(before: ScoreIndex, after: ScoreIndex, at: NoteAddress, label: st
   const [oldEdges, newEdges] = [edges(old.get(voice ?? '')), edges(now.get(voice ?? ''))];
   expect(newEdges[0], label).toBe(oldEdges[0]);
   expect(Number(newEdges[1]), label).toBeGreaterThanOrEqual(Number(oldEdges[1]));
+  expect(overlaps(after, at), `${label}, overlaps`).toBeLessThanOrEqual(overlaps(before, at));
   expect(danglingTies(after, at), `${label}, ties`).toBeLessThanOrEqual(danglingTies(before, at));
   expect(brokenBeams(after, at), `${label}, beams`).toBeLessThanOrEqual(brokenBeams(before, at));
   for (const [part, range] of before.parts.entries()) {

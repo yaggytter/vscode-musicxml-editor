@@ -80,9 +80,14 @@ export class ScoreView {
   select(noteId: string | undefined): void {
     if (noteId === this.selected) return;
     this.selected = noteId;
-    this.isSeeking = noteId !== undefined;
+    this.reveal();
+  }
+
+  /** Marks the selected note and scrolls to it, or to its page when that is not drawn yet. */
+  reveal(): void {
+    this.isSeeking = this.selected !== undefined;
     this.markSelected();
-    if (noteId && this.isSeeking) this.client.locate(noteId);
+    if (this.selected && this.isSeeking) this.client.locate(this.selected);
   }
 
   private reload(): void {
@@ -109,10 +114,10 @@ export class ScoreView {
     const element = this.selected && this.container.querySelector(`#${this.selected}`);
     if (!element) return;
     element.classList.add('selected');
-    if (this.isSeeking) this.reveal(element);
+    if (this.isSeeking) this.scrollTo(element);
   }
 
-  private reveal(element: Element): void {
+  private scrollTo(element: Element): void {
     this.isSeeking = false;
     const box = element.getBoundingClientRect();
     const view = this.viewport.getBoundingClientRect();
